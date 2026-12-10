@@ -194,7 +194,9 @@ export class DesktopControls {
     const world = this.app.worlds.current;
     if (!world) return;
     // Constrain where the head is (on desktop it sits right above the rig).
-    world.constrain(this.player.rig.position);
+    const rig = this.player.rig.position;
+    world.constrain(rig);
+    rig.y = world.floorY; // follow floors up and down stairs
   }
 
   resetMotion() {

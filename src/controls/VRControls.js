@@ -220,9 +220,10 @@ export class VRControls {
         const world = this.app.worlds.current;
         if (world) {
           const head = this.player.getHeadPosition(new THREE.Vector3());
-          const fixed = world.constrain(head.clone());
+          const fixed = world.constrain(head.clone(), 0.3, rig.y);
           rig.x += fixed.x - head.x;
           rig.z += fixed.z - head.z;
+          rig.y = world.floorY; // follow floors up and down stairs
         }
       }
     }
@@ -256,7 +257,13 @@ export class VRControls {
       const len = seg.length();
       this.raycaster.set(pos, seg.normalize());
       this.raycaster.far = len;
-      const hit = this.raycaster.intersectObjects(surfaces, false)[0];
+      const blockers = this.app.worlds.current?.occluders || [];
+      const hit = this.raycaster.intersectObjects(blockers.length ? surfaces.concat(blockers) : surfaces, false)[0];
+      if (hit && !surfaces.includes(hit.object)) {
+        // The arc hit a wall: it stops there (no teleporting through buildings).
+        positions.setXYZ(count++, hit.point.x, hit.point.y, hit.point.z);
+        break;
+      }
       if (hit) {
         const normalY = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).y : 1;
         if (normalY > 0.6) {
