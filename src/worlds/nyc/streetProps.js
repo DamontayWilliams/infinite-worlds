@@ -157,7 +157,7 @@ export function buildTrees(spots, rng, { shadows = false } = {}) {
   return group;
 }
 
-/** Benches, hydrants, bins. `items` = [{ type, x, z, rotation }]. */
+/** Benches, hydrants, bins. `items` = [{ type, x, z, rotation, y? }] (y defaults to sidewalk height). */
 export function buildFurniture(items, { shadows = false } = {}) {
   const parts = [];
   for (const it of items) {
@@ -173,7 +173,7 @@ export function buildFurniture(items, { shadows = false } = {}) {
     } else if (it.type === 'bin') {
       local.push(colorize(place(new THREE.CylinderGeometry(0.28, 0.24, 0.9, 12, 1, true), [0, 0.45, 0]), 0x23382e));
     }
-    for (const g of local) place(g, [it.x, 0.15, it.z], [0, it.rotation || 0, 0]);
+    for (const g of local) place(g, [it.x, it.y ?? 0.15, it.z], [0, it.rotation || 0, 0]); // 0.15 = on the kerb
     parts.push(...local);
   }
   const mesh = new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide }));

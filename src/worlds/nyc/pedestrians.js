@@ -2,61 +2,191 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 /**
- * Pedestrians: people walking along the sidewalks, and a few standing still.
+ * Pedestrians: people walking, jogging, sitting and standing around the city.
  *
- * Procedural figures (the default): a long winter coat, head, hair or hat,
- * legs and arms that swing as they walk. Like the cars, every body part is an
- * InstancedMesh shared by all figures, so a crowd of 20 costs ~6 draw calls;
- * each frame we just recompute where every arm and leg is.
+ * HOW THEY FIND THEIR WAY — a "path graph":
+ *   The world gives us a list of points ("nodes": street corners, park gates,
+ *   path junctions) and the straight walkways between them ("edges"). Each
+ *   walker is always on one edge, heading to its end node; when they arrive
+ *   they pick another edge leading on from there. That's real pathfinding
+ *   in its simplest form — the same idea big games use, just with fewer nodes.
  *
- * Rigged characters: if CC0 animated characters are listed in
- * public/assets/manifest.json (see ASSETS.md), they're used instead, playing
- * their own "Walk" / "Idle" animations through three.js's AnimationMixer.
+ *   Edges that cross a road are marked `cross: 'z'` (crossing a road whose
+ *   cars drive along z) with the intersection's `signal`. Walkers wait at the
+ *   kerb until the "walk" light is on, then cross.
+ *
+ * AVOIDANCE: walkers look a couple of metres ahead; if another person (or
+ * you) is in the way they slow down and drift to one side to pass.
+ *
+ * DRAWING: procedural figures — a long winter coat, head, hair or a hat,
+ * arms and legs that swing. Every body part is one InstancedMesh shared by
+ * the whole crowd, so 50 people cost ~6 draw calls. If CC0 rigged characters
+ * are listed in public/assets/manifest.json (see ASSETS.md) they're used
+ * instead, playing their own Walk / Run / Idle / Sit animations.
  */
 const COATS = [0x2a2e38, 0x4a2c24, 0x1e2a24, 0x5a5048, 0x6b1e22, 0x22252b, 0x7a6a52, 0x2c3a52, 0x3a3030];
+const JOGGER = [0x2a6aa0, 0xc23b3b, 0x3a8a4a, 0x1a1c22, 0x8a4ab0];
 const SKIN = [0xf1c8a8, 0xd9a882, 0xb07a55, 0x8a5a3a, 0x5e3b26];
 const HAIR = [0x1a1410, 0x3a2618, 0x6a4a2a, 0xb89a6a, 0x2a2a2a];
+const AXIS_X = new THREE.Vector3(1, 0, 0);
+const RESPAWN_DISTANCE = 28; // people only vanish / appear this far from you
 
 export class Pedestrians {
   /**
-   * @param lanes   sidewalk lanes: [{ x }]       people walk along z at these x positions
-   * @param idlers  [{ x, z, facing }]            people standing still
+   * @param graph    { nodes: [{x, z}], edges: [[a, b, { cross, signal }?]] } — may be null
+   * @param count    how many people walk the graph (a share of them jog)
+   * @param idlers   [{ x, z, y?, facing }]            people standing still
+   * @param sitters  [{ x, z, y?, facing }]            people sitting (benches, stools)
    */
-  constructor({ count, lanes, idlers = [], zMin, zMax, rng, glbs = [], castShadow }) {
+  constructor({ graph = null, count = 0, joggerShare = 0.12, idlers = [], sitters = [], rng, glbs = [], castShadow }) {
     this.group = new THREE.Group();
     this.group.name = 'Pedestrians';
-    this.zMin = zMin;
-    this.zMax = zMax;
+    this.rng = rng;
     this.people = [];
-    for (let i = 0; i < count; i++) {
-      const lane = lanes[i % lanes.length];
-      this.people.push({
-        x: lane.x + rng.range(-0.25, 0.25),
-        z: rng.range(zMin, zMax),
-        dir: rng.chance(0.5) ? 1 : -1,
-        speed: rng.range(1.0, 1.5),
-        phase: rng.range(0, 6),
-        height: rng.range(1.6, 1.88),
-        build: rng.range(0.9, 1.12),
-        coat: rng.pick(COATS),
-        skin: rng.pick(SKIN),
-        hair: rng.pick(HAIR),
-        hat: rng.chance(0.35),
-        walking: true,
-        sidestep: 0,
-      });
+    this.graph = graph ? prepareGraph(graph) : null;
+
+    const person = (extra) => ({
+      x: 0, y: 0, z: 0, facing: 0, speed: 0, phase: rng.range(0, 6),
+      height: rng.range(1.6, 1.88), build: rng.range(0.9, 1.12),
+      coat: rng.pick(COATS), skin: rng.pick(SKIN), hair: rng.pick(HAIR), hat: rng.chance(0.35),
+      gait: 'stand', offset: 0, ...extra,
+    });
+
+    if (this.graph && this.graph.walkable.length) {
+      for (let i = 0; i < count; i++) {
+        const jogger = rng.chance(joggerShare);
+        const p = person({
+          gait: jogger ? 'run' : 'walk',
+          cruise: jogger ? rng.range(2.6, 3.2) : rng.range(1.0, 1.5),
+          keepRight: rng.range(0.2, 0.45),
+        });
+        if (jogger) {
+          p.coat = rng.pick(JOGGER);
+          p.hat = false;
+        }
+        this.#placeOnRandomEdge(p, null);
+        this.people.push(p);
+      }
     }
-    for (const it of idlers) {
-      this.people.push({
-        x: it.x, z: it.z, dir: 1, facing: it.facing, speed: 0, phase: rng.range(0, 6),
-        height: rng.range(1.6, 1.85), build: rng.range(0.95, 1.1),
-        coat: rng.pick(COATS), skin: rng.pick(SKIN), hair: rng.pick(HAIR), hat: rng.chance(0.3), walking: false, sidestep: 0,
-      });
-    }
+    for (const it of idlers) this.people.push(person({ x: it.x, y: it.y || 0, z: it.z, facing: it.facing, gait: 'stand', hat: rng.chance(0.3) }));
+    for (const it of sitters) this.people.push(person({ x: it.x, y: it.y || 0, z: it.z, facing: it.facing, gait: 'sit' }));
+
     if (glbs.length) this.#buildFromGLB(glbs, rng, castShadow);
     else this.#buildProcedural(castShadow);
     this.update(0, 0, null);
   }
+
+  // ------------------------------------------------------------ path graph
+
+  /** Put a walker somewhere along a random (non-crossing) edge, optionally far from the player. */
+  #placeOnRandomEdge(p, player) {
+    const g = this.graph;
+    let edge = this.rng.pick(g.walkable);
+    for (let tries = 0; player && tries < 12; tries++) {
+      const mid = g.nodes[edge.a];
+      const mid2 = g.nodes[edge.b];
+      const mx = (mid.x + mid2.x) / 2 - player.x;
+      const mz = (mid.z + mid2.z) / 2 - player.z;
+      if (Math.hypot(mx, mz) > RESPAWN_DISTANCE) break;
+      edge = this.rng.pick(g.walkable);
+    }
+    const forward = this.rng.chance(0.5);
+    this.#startEdge(p, forward ? edge.a : edge.b, edge);
+    p.t = this.rng.range(0, edge.len);
+    p.offset = p.keepRight;
+  }
+
+  #startEdge(p, fromNode, edge) {
+    const g = this.graph;
+    p.from = fromNode;
+    p.to = edge.a === fromNode ? edge.b : edge.a;
+    p.edge = edge;
+    p.t = 0;
+    const A = g.nodes[p.from];
+    const B = g.nodes[p.to];
+    p.hx = (B.x - A.x) / edge.len;
+    p.hz = (B.z - A.z) / edge.len;
+    p.waiting = !!edge.cross; // crossings: check the light before stepping off the kerb
+  }
+
+  /** Arrived at a node: choose where to go next. */
+  #arrive(p, player) {
+    const g = this.graph;
+    const options = g.adj[p.to].filter((e) => e !== p.edge);
+    if (options.length === 0) {
+      // A dead end (the edge of the map). If you can't see it, the person
+      // "leaves" and someone new arrives elsewhere; otherwise they turn round.
+      const here = g.nodes[p.to];
+      if (player && Math.hypot(here.x - player.x, here.z - player.z) > RESPAWN_DISTANCE) {
+        this.#placeOnRandomEdge(p, player);
+        p.t = 0;
+        return;
+      }
+      this.#startEdge(p, p.to, p.edge);
+      return;
+    }
+    // Joggers avoid stopping at crossings when they can.
+    let pick = this.rng.pick(options);
+    if (p.gait === 'run' && pick.cross && options.length > 1 && this.rng.chance(0.7)) pick = this.rng.pick(options.filter((e) => !e.cross)) || pick;
+    this.#startEdge(p, p.to, pick);
+  }
+
+  // ---------------------------------------------------------------- update
+
+  update(dt, t, player) {
+    const g = this.graph;
+    const walkers = this.people.filter((p) => p.edge);
+    for (const p of walkers) {
+      if (p.waiting) {
+        const sig = p.edge.signal;
+        if (!sig || sig.canWalk(p.edge.cross)) p.waiting = false;
+        else {
+          p.speed = 0;
+          p.phase += dt * 0.8;
+          continue;
+        }
+      }
+      // ---- look ahead: slow down and drift aside for people in the way
+      let slow = 1;
+      let push = 0;
+      const look = p.gait === 'run' ? 3.2 : 2.2;
+      const check = (ox, oz, radius) => {
+        const dx = ox - p.x;
+        const dz = oz - p.z;
+        const ahead = dx * p.hx + dz * p.hz;
+        if (ahead < -0.3 || ahead > look) return;
+        const side = dx * -p.hz + dz * p.hx; // + = to my right
+        if (Math.abs(side) > radius) return;
+        slow = Math.min(slow, ahead < 0.9 ? 0.25 : 0.6);
+        push += side > 0 ? -0.9 : 0.9; // step to the other side
+      };
+      for (const q of this.people) if (q !== p && Math.abs(q.x - p.x) < look && Math.abs(q.z - p.z) < look) check(q.x, q.z, 0.75);
+      if (player) check(player.x, player.z, 0.95);
+
+      const goal = THREE.MathUtils.clamp(p.keepRight + push, -1.1, 1.1);
+      p.offset += (goal - p.offset) * Math.min(1, dt * 2.2);
+      const want = p.cruise * slow;
+      p.speed += (want - p.speed) * Math.min(1, dt * 3);
+      p.t += p.speed * dt;
+      if (p.t >= p.edge.len) {
+        const over = p.t - p.edge.len;
+        this.#arrive(p, player);
+        if (!p.waiting) p.t = Math.min(over, p.edge.len);
+      }
+      const A = g.nodes[p.from];
+      // Keep right = offset to the walker's right-hand side ((-hz, hx) is "right" here).
+      p.x = A.x + p.hx * p.t - p.hz * p.offset;
+      p.z = A.z + p.hz * p.t + p.hx * p.offset;
+      p.facing = Math.atan2(p.hx, p.hz);
+      p.phase += dt * p.speed * (p.gait === 'run' ? 3.4 : 5.2);
+    }
+    for (const p of this.people) if (!p.edge) p.phase += dt * 0.8; // gentle idle sway
+
+    if (this.meshes) this.#writeInstances();
+    else this.#updateRigged(dt);
+  }
+
+  // --------------------------------------------------------------- drawing
 
   #buildProcedural(castShadow) {
     const n = this.people.length;
@@ -91,16 +221,27 @@ export class Pedestrians {
       this.meshes.head.setColorAt(i, c.set(p.skin));
       this.meshes.hair.setColorAt(i, c.set(p.hair));
       this.meshes.hat.setColorAt(i, c.set(p.hat ? 0x1a1a1e : p.hair));
-      this.meshes.legs.setColorAt(i * 2, c.set(0x1a1c22));
-      this.meshes.legs.setColorAt(i * 2 + 1, c.set(0x1a1c22));
+      const legs = p.gait === 'run' ? 0x2a2c34 : 0x1a1c22;
+      this.meshes.legs.setColorAt(i * 2, c.set(legs));
+      this.meshes.legs.setColorAt(i * 2 + 1, c.set(legs));
       this.meshes.arms.setColorAt(i * 2, c.set(p.coat).multiplyScalar(0.9));
       this.meshes.arms.setColorAt(i * 2 + 1, c.set(p.coat).multiplyScalar(0.9));
     });
     for (const mesh of Object.values(this.meshes)) {
       mesh.castShadow = castShadow;
       mesh.frustumCulled = false;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       this.group.add(mesh);
     }
+    // Scratch objects reused every frame (no garbage for the collector).
+    this._m = new THREE.Matrix4();
+    this._q = new THREE.Quaternion();
+    this._qLimb = new THREE.Quaternion();
+    this._qa = new THREE.Quaternion();
+    this._qLean = new THREE.Quaternion();
+    this._v = new THREE.Vector3();
+    this._s = new THREE.Vector3();
+    this._base = new THREE.Vector3();
   }
 
   #buildFromGLB(glbs, rng, castShadow) {
@@ -123,73 +264,57 @@ export class Pedestrians {
       p.mixer = new THREE.AnimationMixer(obj);
       const clips = src.animations;
       const find = (re) => clips.find((a) => re.test(a.name));
-      const clip = p.walking ? find(/walk/i) || clips[0] : find(/idle|stand/i) || clips[0];
-      if (clip) {
-        const action = p.mixer.clipAction(clip);
-        action.time = rng.range(0, clip.duration);
-        action.play();
+      p.actions = {};
+      for (const [gait, re] of [['walk', /walk/i], ['run', /run|jog/i], ['stand', /idle|stand/i], ['sit', /sit/i]]) {
+        const clip = find(re) || (gait === 'run' ? find(/walk/i) : null) || clips[0];
+        if (clip) p.actions[gait] = p.mixer.clipAction(clip);
       }
+      p.current = null;
     }
   }
 
-  update(dt, t, player) {
-    const span = this.zMax - this.zMin;
+  #updateRigged(dt) {
     for (const p of this.people) {
-      if (p.walking) {
-        // Make way for the player: slow down and step aside a little.
-        let slow = 1;
-        let aside = 0;
-        if (player) {
-          const ahead = (player.z - p.z) * p.dir;
-          const lateral = player.x - p.x;
-          if (ahead > -0.5 && ahead < 2.2 && Math.abs(lateral) < 0.9) {
-            slow = 0.35;
-            aside = lateral > 0 ? -0.8 : 0.8;
-          }
-        }
-        p.sidestep += (aside - p.sidestep) * Math.min(1, dt * 2);
-        p.z += p.dir * p.speed * slow * dt;
-        if (p.z > this.zMax) p.z -= span;
-        if (p.z < this.zMin) p.z += span;
-        p.phase += dt * p.speed * slow * 5.2;
-      } else {
-        p.phase += dt * 0.8; // gentle idle sway
+      const gait = p.waiting ? 'stand' : p.gait;
+      const action = p.actions[gait];
+      if (action && p.current !== action) {
+        action.reset().fadeIn(0.3).play();
+        p.current?.fadeOut(0.3);
+        p.current = action;
       }
-    }
-    if (this.meshes) this.#writeInstances(t);
-    else {
-      for (const p of this.people) {
-        p.object.position.set(p.x + p.sidestep, 0, p.z);
-        p.object.rotation.y = p.walking ? (p.dir > 0 ? 0 : Math.PI) : p.facing;
-        p.mixer.update(dt);
-      }
+      p.object.position.set(p.x, p.y, p.z);
+      p.object.rotation.y = p.facing;
+      p.mixer.update(dt);
     }
   }
 
   #writeInstances() {
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const qLimb = new THREE.Quaternion();
-    const e = new THREE.Euler();
-    const v = new THREE.Vector3();
-    const sc = new THREE.Vector3();
-    const xAxis = new THREE.Vector3(1, 0, 0);
+    const { _m: m, _q: q, _qLimb: qLimb, _qa: qa, _qLean: qLean, _v: v, _s: sc, _base: base } = this;
+    const X = AXIS_X;
+    const Y = THREE.Object3D.DEFAULT_UP;
     this.people.forEach((p, i) => {
       const h = p.height / 1.75; // scale everything to this person's height
-      const yaw = p.walking ? (p.dir > 0 ? 0 : Math.PI) : p.facing;
-      q.setFromEuler(e.set(0, yaw, 0));
-      const swing = p.walking ? Math.sin(p.phase) : 0;
-      const bob = p.walking ? Math.abs(Math.cos(p.phase)) * 0.03 : Math.sin(p.phase) * 0.005;
-      const base = new THREE.Vector3(p.x + p.sidestep, 0, p.z);
-      const hip = 0.78 * h + bob; // legs reach the ground from here
-      const coatBase = hip - 0.16 * h; // knee-length coat
+      const gait = p.waiting ? 'stand' : p.gait;
+      const moving = gait === 'walk' || gait === 'run';
+      const run = gait === 'run';
+      const sit = gait === 'sit';
+      q.setFromAxisAngle(Y, p.facing);
+      if (run) q.multiply(qLean.setFromAxisAngle(X, 0.12)); // lean into the run
+      const swing = moving ? Math.sin(p.phase) : 0;
+      const bob = moving ? Math.abs(Math.cos(p.phase)) * (run ? 0.07 : 0.03) : Math.sin(p.phase) * 0.005;
+      base.set(p.x, p.y, p.z);
       const local = (x, y, z) => v.set(x, y, z).applyQuaternion(q).add(base);
 
-      sc.set(p.build * h, h, p.build * h);
+      // Sitting: hips at seat height, the coat only covers the body.
+      const hip = sit ? 0.5 : 0.78 * h + bob; // a bench seat is ~0.5 m high
+      // Joggers wear a short jacket instead of a long coat.
+      const coatBase = sit ? hip - 0.03 : run ? hip - 0.02 : hip - 0.16 * h;
+      const coatH = sit ? 0.86 : run ? 0.8 : 1;
+      sc.set(p.build * h, h * coatH, p.build * h);
       m.compose(local(0, coatBase, 0), q, sc);
       this.meshes.coat.setMatrixAt(i, m);
       sc.setScalar(h);
-      const headY = coatBase + 0.83 * h + 0.11 * h;
+      const headY = coatBase + 0.83 * h * coatH + 0.11 * h;
       m.compose(local(0, headY, 0), q, sc);
       this.meshes.head.setMatrixAt(i, m);
       m.compose(local(0, headY + 0.015 * h, -0.006), q, sc);
@@ -199,23 +324,35 @@ export class Pedestrians {
 
       for (const side of [-1, 1]) {
         const k = i * 2 + (side > 0 ? 1 : 0);
-        // Legs swing opposite to each other; arms swing opposite to the legs.
-        qLimb.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, swing * 0.45 * side));
-        m.compose(local(side * 0.09 * p.build * h, hip, 0), qLimb, v.clone().setScalar(h));
+        // Legs swing opposite each other; arms opposite the legs. Seated:
+        // legs angled forward to the floor, hands resting on the lap.
+        const legAngle = sit ? -1.05 + side * 0.04 : swing * (run ? 0.8 : 0.45) * side;
+        qLimb.copy(q).multiply(qa.setFromAxisAngle(X, legAngle));
+        m.compose(local(side * 0.09 * p.build * h, hip, sit ? 0.06 : 0), qLimb, sc.setScalar(h));
         this.meshes.legs.setMatrixAt(k, m);
-        qLimb.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(xAxis, -swing * 0.38 * side + (p.walking ? 0 : 0.05)));
-        m.compose(local(side * 0.23 * p.build * h, coatBase + 0.7 * h, 0), qLimb, v.clone().setScalar(h));
+        const armAngle = sit ? -0.55 : -swing * (run ? 0.9 : 0.38) * side + (moving ? (run ? -0.35 : 0) : 0.05);
+        qLimb.copy(q).multiply(qa.setFromAxisAngle(X, armAngle));
+        m.compose(local(side * 0.23 * p.build * h, coatBase + 0.7 * h * coatH, 0), qLimb, sc.setScalar(h));
         this.meshes.arms.setMatrixAt(k, m);
       }
     });
-    for (const mesh of Object.values(this.meshes)) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
+    for (const mesh of Object.values(this.meshes)) mesh.instanceMatrix.needsUpdate = true;
   }
 
   /** People standing still are obstacles; walkers step around you instead. */
   idleObstacles() {
-    return this.people.filter((p) => !p.walking).map((p) => ({ x: p.x, z: p.z, r: 0.35 }));
+    return this.people.filter((p) => p.gait === 'stand').map((p) => ({ x: p.x, z: p.z, r: 0.35, y: p.y }));
   }
+}
+
+/** Measure edges and build the "who connects to whom" lists. */
+function prepareGraph({ nodes, edges }) {
+  const adj = nodes.map(() => []);
+  const list = edges.map(([a, b, opts = {}]) => {
+    const e = { a, b, len: Math.max(0.01, Math.hypot(nodes[b].x - nodes[a].x, nodes[b].z - nodes[a].z)), cross: opts.cross || null, signal: opts.signal || null };
+    adj[a].push(e);
+    adj[b].push(e);
+    return e;
+  });
+  return { nodes, adj, edges: list, walkable: list.filter((e) => !e.cross) };
 }

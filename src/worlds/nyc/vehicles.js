@@ -84,15 +84,16 @@ function buildModelParts(name) {
 export class Traffic {
   /**
    * @param parked  [{ x, z, facing }]           cars that never move
-   * @param lanes   [{ x, dir, speed }]          moving traffic lanes (dir ±1 along z)
-   * @param options { movingCount, zMin, zMax, rng, envMap, glbs, audio }
+   * @param lanes   [{ axis, lateral, dir, speed, min, max }]
+   *                 moving lanes: cars drive along `axis` ('z' main street,
+   *                 'x' cross street) at fixed `lateral` offset, between min and max.
+   * @param signals optional list of intersections (TrafficSignals): cars stop at red lights
    */
-  constructor({ parked, lanes, movingCount, zMin, zMax, rng, envMap = null, glbs = [], audio, castShadow }) {
+  constructor({ parked, lanes, movingCount, rng, envMap = null, glbs = [], audio, castShadow, signals = null }) {
+    this.signals = !signals ? [] : Array.isArray(signals) ? signals : [signals];
     this.group = new THREE.Group();
     this.group.name = 'Traffic';
     this.rng = rng;
-    this.zMin = zMin;
-    this.zMax = zMax;
     this.cars = [];
 
     // Decide every car: model, colour, position.
@@ -100,24 +101,32 @@ export class Traffic {
     for (const p of parked) {
       const model = pickModel();
       const taxi = model === 'sedan' && rng.chance(0.3);
-      this.cars.push({ model, taxi, paint: taxi ? TAXI : rng.pick(PAINTS), x: p.x, z: p.z, dir: p.facing, speed: 0, moving: false });
+      const axis = p.axis || 'z'; // parked along the street (z) or across a lot (x)
+      this.cars.push({ model, taxi, paint: taxi ? TAXI : rng.pick(PAINTS), axis, lateral: axis === 'z' ? p.x : p.z, s: axis === 'z' ? p.z : p.x, dir: p.facing, speed: 0, moving: false });
     }
-    for (let i = 0; i < movingCount; i++) {
-      const lane = lanes[i % lanes.length];
-      const model = pickModel();
-      const taxi = model === 'sedan' && rng.chance(0.45);
-      this.cars.push({
-        model,
-        taxi,
-        paint: taxi ? TAXI : rng.pick(PAINTS),
-        x: lane.x,
-        z: rng.range(zMin, zMax),
-        dir: lane.dir,
-        cruise: lane.speed * rng.range(0.85, 1.15),
-        speed: lane.speed,
-        moving: true,
-      });
-    }
+    // Spread moving cars evenly along their lanes (so they don't start bunched up).
+    const perLane = lanes.map(() => 0);
+    for (let i = 0; i < movingCount; i++) perLane[i % lanes.length]++;
+    lanes.forEach((lane, li) => {
+      const n = perLane[li];
+      for (let k = 0; k < n; k++) {
+        const model = pickModel();
+        const taxi = model === 'sedan' && rng.chance(0.45);
+        this.cars.push({
+          model,
+          taxi,
+          paint: taxi ? TAXI : rng.pick(PAINTS),
+          lane,
+          axis: lane.axis,
+          lateral: lane.lateral,
+          s: lane.min + ((k + rng.range(0.1, 0.6)) / n) * (lane.max - lane.min),
+          dir: lane.dir,
+          cruise: lane.speed * rng.range(0.85, 1.1),
+          speed: lane.speed,
+          moving: true,
+        });
+      }
+    });
 
     if (glbs.length) this.#buildFromGLB(glbs, castShadow);
     else this.#buildProcedural(envMap, castShadow);
@@ -209,7 +218,10 @@ export class Traffic {
       return pts;
     };
     this.headGlow = makePoints(0xfff2d0, 0.32, n * 2);
-    this.tailGlow = makePoints(0xff2a1a, 0.24, n * 2);
+    this.tailGlow = makePoints(0xffffff, 0.24, n * 2);
+    // Each tail-light dot has its own colour: dim red normally, bright when braking.
+    this.tailGlow.geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 2 * 3), 3));
+    this.tailGlow.material.vertexColors = true;
     // Headlight beams on the road: one stretched soft ellipse per moving car.
     const moving = this.cars.filter((c) => c.moving);
     const poolGeo = new THREE.PlaneGeometry(2.6, 7).rotateX(-Math.PI / 2);
@@ -232,20 +244,49 @@ export class Traffic {
     const one = new THREE.Vector3(1, 1, 1);
     const pos = new THREE.Vector3();
     const up = new THREE.Vector3(0, 1, 0);
-    const span = this.zMax - this.zMin;
-
     for (const car of this.cars) {
       if (!car.moving) continue;
+      const lane = car.lane;
+      const span = lane.max - lane.min;
       let target = car.cruise;
-      if (player) {
-        const ahead = (player.z - car.z) * car.dir;
-        if (Math.abs(player.x - car.x) < 1.6 && ahead > 0 && ahead < 12) target = Math.max(0, (ahead - 4) * 1.2);
+      // 1. Keep a safe distance behind the car in front (same lane, with wrap-around).
+      let gap = Infinity;
+      for (const other of this.cars) {
+        if (other === car || other.lane !== lane) continue;
+        let d = (other.s - car.s) * car.dir;
+        if (d < 0) d += span;
+        if (d < gap) gap = d;
       }
-      car.speed += (target - car.speed) * Math.min(1, dt * 1.5);
-      car.z += car.dir * car.speed * dt;
-      if (car.z > this.zMax) car.z -= span;
-      if (car.z < this.zMin) car.z += span;
+      target = Math.min(target, Math.max(0, (gap - 7) * 1.1));
+      // 2. Stop at a red light (unless already too close to stop comfortably).
+      for (const sig of this.signals) {
+        // A cross-street lane only meets its own intersection.
+        if (car.axis === 'x' && Math.abs(sig.center.z - car.lateral) > 6) continue;
+        if (sig.isGreen(car.axis)) continue;
+        const toLine = (sig.stopLine(lane) - car.s) * car.dir;
+        if (toLine > 0.5 && toLine < 30) target = Math.min(target, Math.max(0, (toLine - 0.5) * 0.9));
+      }
+      // 3. Stop for you if you're standing in the lane just ahead.
+      if (player) {
+        const pAlong = car.axis === 'z' ? player.z : player.x;
+        const pAcross = car.axis === 'z' ? player.x : player.z;
+        const ahead = (pAlong - car.s) * car.dir;
+        if (Math.abs(pAcross - car.lateral) < 1.6 && ahead > 0 && ahead < 14) target = Math.min(target, Math.max(0, (ahead - 4) * 1.2));
+      }
+      const rate = target < car.speed ? 2.5 : 1.2; // brake faster than accelerate
+      const before = car.speed;
+      car.speed += (target - car.speed) * Math.min(1, dt * rate);
+      // Brake lights: on while slowing down, or standing still at a light.
+      car.braking = car.speed < before - 0.4 * dt || car.speed < 0.5;
+      car.s += car.dir * car.speed * dt;
+      if (car.s > lane.max) car.s -= span;
+      if (car.s < lane.min) car.s += span;
       car.wheelSpin = (car.wheelSpin || 0) + (car.speed * dt) / 0.34;
+    }
+    for (const car of this.cars) {
+      car.x = car.axis === 'z' ? car.lateral : car.s;
+      car.z = car.axis === 'z' ? car.s : car.lateral;
+      car.yaw = car.axis === 'z' ? (car.dir > 0 ? 0 : Math.PI) : car.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     }
 
     // Write positions into the instanced meshes.
@@ -253,7 +294,7 @@ export class Traffic {
       for (const group of this.instanced) {
         const { parts } = group;
         group.cars.forEach((car, i) => {
-          q.setFromAxisAngle(up, car.dir > 0 ? 0 : Math.PI);
+          q.setFromAxisAngle(up, car.yaw);
           pos.set(car.x, 0, car.z);
           m.compose(pos, q, one);
           group.bodyMesh.setMatrixAt(i, m);
@@ -280,16 +321,17 @@ export class Traffic {
     } else {
       for (const car of this.cars) {
         car.object.position.set(car.x, 0, car.z);
-        car.object.rotation.y = car.dir > 0 ? 0 : Math.PI;
+        car.object.rotation.y = car.yaw;
       }
     }
 
     // Lights + sounds follow the cars.
     const head = this.headGlow.geometry.attributes.position;
     const tail = this.tailGlow.geometry.attributes.position;
+    const tailColor = this.tailGlow.geometry.attributes.color;
     let poolIndex = 0;
     this.cars.forEach((car, i) => {
-      q.setFromAxisAngle(up, car.dir > 0 ? 0 : Math.PI);
+      q.setFromAxisAngle(up, car.yaw);
       pos.set(car.x, 0, car.z);
       const L = car.slot.parts.lights;
       // Parked cars have their lights off (pushed far below ground).
@@ -300,6 +342,8 @@ export class Traffic {
       L.tail.forEach((p, k) => {
         const v = car.moving ? new THREE.Vector3(...p).applyQuaternion(q).add(pos) : new THREE.Vector3(0, -999, 0);
         tail.setXYZ(i * 2 + k, v.x, v.y, v.z);
+        const b = car.braking ? 1.0 : 0.38;
+        tailColor.setXYZ(i * 2 + k, b, b * 0.16, b * 0.1);
       });
       if (car.moving) {
         const front = new THREE.Vector3(0, 0.02, MODELS[car.model].length / 2 + 3.8).applyQuaternion(q).add(pos);
@@ -310,6 +354,7 @@ export class Traffic {
     });
     head.needsUpdate = true;
     tail.needsUpdate = true;
+    tailColor.needsUpdate = true;
     this.pools.instanceMatrix.needsUpdate = true;
   }
 
@@ -319,7 +364,11 @@ export class Traffic {
       .filter((c) => !c.moving)
       .map((c) => {
         const m = MODELS[c.model];
-        return { minX: c.x - m.width / 2, maxX: c.x + m.width / 2, minZ: c.z - m.length / 2, maxZ: c.z + m.length / 2 };
+        const across = { min: c.lateral - m.width / 2, max: c.lateral + m.width / 2 };
+        const along = { min: c.s - m.length / 2, max: c.s + m.length / 2 };
+        return c.axis === 'z'
+          ? { minX: across.min, maxX: across.max, minZ: along.min, maxZ: along.max }
+          : { minX: along.min, maxX: along.max, minZ: across.min, maxZ: across.max };
       });
   }
 }

@@ -11,8 +11,14 @@ import { mergeAll, colorize, place } from '../common/environment.js';
 const TILE = 24; // metres of wall covered by one facade texture tile
 
 /** A box with UVs scaled so windows stay the same real-world size. */
-function buildingBox(width, height, depth, uOffset) {
+function buildingBox(width, height, depth, uOffset, { openBottom = false } = {}) {
   const geo = new THREE.BoxGeometry(width, height, depth);
+  if (openBottom) {
+    // Remove the underside (it would show as a "lid" over a stairwell below):
+    // squash its four corners into a single point so it has no area.
+    const pos = geo.attributes.position;
+    for (let v = 12; v < 16; v++) pos.setXYZ(v, 0, height / 2, 0);
+  }
   const uv = geo.attributes.uv;
   // BoxGeometry faces, 4 vertices each, in this order: +x, -x, +y, -y, +z, -z
   for (let face = 0; face < 6; face++) {
@@ -32,6 +38,9 @@ function buildingBox(width, height, depth, uOffset) {
 /**
  * Build the street's buildings.
  * `plots` is a list of { x, z, width (along z), depth (along x), height, style, side, shop }.
+ * Optional: `openGround` (metres) leaves the ground floor out of the solid
+ * box so a walk-in interior can sit there; `enterable` skips the painted
+ * shop-front (the interior provides a real one).
  * side = +1 for the right side of the street (front faces -x), -1 for the left.
  */
 export function buildCity(plots, rng, { envMap = null, shadows = false } = {}) {
@@ -46,8 +55,9 @@ export function buildCity(plots, rng, { envMap = null, shadows = false } = {}) {
   for (const p of plots) {
     const uOffset = rng.int(0, 7) / 8;
     // Buildings run along the street (z axis); their "front" faces the road (x).
-    const geo = buildingBox(p.depth, p.height, p.width, uOffset);
-    place(geo, [p.x, p.height / 2, p.z]);
+    const base = p.openGround || 0;
+    const geo = buildingBox(p.depth, p.height - base, p.width, uOffset, { openBottom: base > 0 });
+    place(geo, [p.x, base + (p.height - base) / 2, p.z]);
     byStyle[p.style].push(geo);
 
     // Cornice: a projecting ledge along the top edge.
@@ -71,7 +81,7 @@ export function buildCity(plots, rng, { envMap = null, shadows = false } = {}) {
     }
 
     // Ground-floor shop front on the street-facing side.
-    if (p.shop !== false) {
+    if (p.shop !== false && !p.enterable) {
       const variant = p.shop ?? rng.int(0, 3);
       const frontX = p.x - (p.side * p.depth) / 2 - p.side * 0.02;
       const plane = new THREE.PlaneGeometry(p.width - 0.8, 4);
