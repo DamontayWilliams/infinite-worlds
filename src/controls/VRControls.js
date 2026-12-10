@@ -8,7 +8,10 @@ import * as THREE from 'three';
  *   Right stick forward (hold) .. same teleport arc, release to jump
  *   Right stick left / right .... snap turn 30°
  *   Left stick .................. walk smoothly in the direction you're looking
+ *   Left stick up, up again ..... (double push) run — until you let go of the stick
  *   X ........................... switch smooth walking off/on (teleport-only mode)
+ *   Click left stick ............ comfort vignette on/off (narrows vision while moving)
+ *   Click right stick ........... graphics quality: low → medium → high
  *   B or Y ...................... go back to the previous world
  *
  * Both styles are available at once: glide with the stick, or teleport when
@@ -27,6 +30,11 @@ export class VRControls {
     this.player = app.player;
     this.smoothLocomotion = true; // fluent thumbstick movement, on by default
     this.smoothSpeed = 2.0; // metres per second — a brisk walk
+    this.runMultiplier = 2.4; // double-push the stick to run (~4.8 m/s)
+    this.running = false;
+    this.lastPushUp = -1; // time of the previous "push up" on the left stick
+    this.stickWasUp = false;
+    this.clock = 0;
     this.currentSpeed = 0; // how fast the stick is moving you (drives the vignette)
 
     this.controllers = [];
@@ -105,6 +113,7 @@ export class VRControls {
 
   update(dt) {
     if (!this.player.inVR) return;
+    this.clock += dt;
     this.currentSpeed = 0;
     for (const state of this.controllers) {
       if (!state.controller.visible) continue;
@@ -159,12 +168,39 @@ export class VRControls {
       }
     }
 
+    if (state.handedness === 'right' && justPressed(3)) {
+      // Right stick click: cycle graphics quality.
+      const order = ['low', 'medium', 'high'];
+      const next = order[(order.indexOf(this.app.graphics.presetName) + 1) % order.length];
+      this.app.setGraphics(next);
+      this.app.notify(`Graphics: ${next}`);
+    }
+
     if (state.handedness === 'left') {
       if (justPressed(4)) {
         this.smoothLocomotion = !this.smoothLocomotion;
-        this.app.ui?.toast(this.smoothLocomotion ? 'Smooth walking on' : 'Teleport only');
+        this.app.settings.set('smoothLocomotion', this.smoothLocomotion);
+        this.app.notify(this.smoothLocomotion ? 'Smooth walking on' : 'Teleport only');
         this.#flashHint(state, this.smoothLocomotion ? 0x9fe0a8 : 0xffd9a0);
       }
+      if (justPressed(3)) {
+        // Left stick click: comfort vignette (narrowed vision while moving).
+        const on = !this.app.settings.get('vignette');
+        this.app.settings.set('vignette', on);
+        this.app.notify(on ? 'Comfort vignette on' : 'Comfort vignette off');
+      }
+      // Double push-up to run: two pushes forward within 0.45 s. Running stops
+      // when you let the stick return to the middle.
+      const up = sy < -0.75;
+      if (up && !this.stickWasUp) {
+        if (this.clock - this.lastPushUp < 0.45) {
+          if (!this.running) this.app.notify('Running');
+          this.running = true;
+        }
+        this.lastPushUp = this.clock;
+      }
+      this.stickWasUp = up;
+      if (Math.hypot(sx, sy) < 0.2) this.running = false;
       // While a world transition is playing, hold still (it'd feel odd to drift).
       const travelling = this.app.transitions.busy;
       if (this.smoothLocomotion && !travelling && (Math.abs(sx) > 0.15 || Math.abs(sy) > 0.15)) {
@@ -173,12 +209,13 @@ export class VRControls {
         const k = (mag * mag) / Math.max(1e-3, Math.hypot(sx, sy));
         const mx = sx * k;
         const my = sy * k;
-        this.currentSpeed = Math.hypot(mx, my) * this.smoothSpeed;
+        const speed = this.smoothSpeed * (this.running ? this.runMultiplier : 1);
+        this.currentSpeed = Math.hypot(mx, my) * speed;
         const fwd = this.player.getForward(this._fwd);
         const right = this._right.crossVectors(fwd, THREE.Object3D.DEFAULT_UP);
         const rig = this.player.rig.position;
-        rig.addScaledVector(fwd, -my * this.smoothSpeed * dt);
-        rig.addScaledVector(right, mx * this.smoothSpeed * dt);
+        rig.addScaledVector(fwd, -my * speed * dt);
+        rig.addScaledVector(right, mx * speed * dt);
         // Keep the *head* out of walls: constrain it, then move the rig by the correction.
         const world = this.app.worlds.current;
         if (world) {

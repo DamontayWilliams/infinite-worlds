@@ -80,6 +80,12 @@ export class DesktopControls {
       if (!this.enabled) return;
       this.keys.add(e.code);
       if (e.repeat) return;
+      // Double-tap W (or ↑) to run, like double-pushing the stick in VR.
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') {
+        const now = performance.now();
+        if (now - (this.lastForwardTap || 0) < 350) this.running = true;
+        this.lastForwardTap = now;
+      }
       if (e.code === 'Backspace' || e.code === 'KeyB') {
         e.preventDefault();
         this.app.worlds.back();
@@ -87,7 +93,10 @@ export class DesktopControls {
       if (e.code === 'KeyH') this.app.worlds.home();
       if (e.code === 'KeyM') this.app.audio.toggleMute();
     });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('keyup', (e) => {
+      this.keys.delete(e.code);
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') this.running = false;
+    });
     window.addEventListener('blur', () => this.keys.clear());
 
     // Scroll wheel. Scrolling up while looking at a portal "locks on": you
@@ -136,7 +145,8 @@ export class DesktopControls {
     if (k.has('KeyD') || k.has('ArrowRight')) move.add(right);
     if (k.has('KeyA') || k.has('ArrowLeft')) move.sub(right);
     if (move.lengthSq() > 0) move.normalize();
-    const speed = this.walkSpeed * (k.has('ShiftLeft') || k.has('ShiftRight') ? this.sprintMultiplier : 1);
+    const fast = this.running || k.has('ShiftLeft') || k.has('ShiftRight');
+    const speed = this.walkSpeed * (fast ? this.sprintMultiplier : 1);
     const ease = 1 - Math.exp(-dt * 10);
     this.velocity.lerp(move.multiplyScalar(speed), ease);
     this.player.rig.position.addScaledVector(this.velocity, dt);
