@@ -115,7 +115,7 @@ export class UI {
 
     this.app.portals.onChange((portal) => {
       const target = this.$('target')[0];
-      if (portal) {
+      if (portal?.label) {
         target.textContent = portal.hint ? `${portal.label}  ·  ${portal.hint}` : portal.label;
         target.classList.add('is-visible');
       } else {
