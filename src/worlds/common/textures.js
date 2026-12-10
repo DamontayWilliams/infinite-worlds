@@ -61,14 +61,16 @@ function speckle(ctx, w, h, r, amount, alpha = 0.06) {
  * `emissiveMap` is black except for the lit windows, which then glow at night.
  * One tile = 24 m × 24 m of wall (3 m per window bay / storey).
  */
+/** Window sizes per facade style (fraction of a 3 m bay), shared with the PBR maps. */
+export const FACADE_LAYOUT = {
+  brick: { wall: '#7a4536', trim: '#5a3027', glass: '#1c2230', lit: 0.38, w: 0.42, h: 0.55 },
+  stone: { wall: '#a08c74', trim: '#7e6c58', glass: '#1d2533', lit: 0.32, w: 0.4, h: 0.6 },
+  modern: { wall: '#4b5462', trim: '#39404b', glass: '#1a2433', lit: 0.45, w: 0.78, h: 0.7 },
+};
+
 export function facadeTextures(style) {
   const key = `facade:${style}`;
-  const styles = {
-    brick: { wall: '#7a4536', trim: '#5a3027', glass: '#1c2230', lit: 0.38, w: 0.42, h: 0.55 },
-    stone: { wall: '#a08c74', trim: '#7e6c58', glass: '#1d2533', lit: 0.32, w: 0.4, h: 0.6 },
-    modern: { wall: '#4b5462', trim: '#39404b', glass: '#1a2433', lit: 0.45, w: 0.78, h: 0.7 },
-  };
-  const st = styles[style];
+  const st = FACADE_LAYOUT[style];
   const r = rand(style.length * 977);
   const litCells = [];
   for (let i = 0; i < 64; i++) {
