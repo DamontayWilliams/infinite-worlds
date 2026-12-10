@@ -1,0 +1,350 @@
+/* Infinite Worlds — minimal, warm interface laid over the 3D canvas. */
+
+:root {
+  --ink: #fbeee0;
+  --ink-soft: rgba(251, 238, 224, 0.68);
+  --ink-faint: rgba(251, 238, 224, 0.38);
+  --glow: #ffc98a;
+  --night: #120d14;
+  --glass: rgba(24, 16, 22, 0.42);
+  --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--night);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app,
+#app canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ui button {
+  pointer-events: auto;
+  font: inherit;
+}
+
+/* ---------------------------------------------------------------- title card */
+
+.intro {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  pointer-events: auto;
+  background: radial-gradient(ellipse at center, rgba(18, 13, 20, 0.15) 0%, rgba(18, 13, 20, 0.78) 75%);
+  transition: opacity 1.4s ease, visibility 1.4s;
+}
+
+.intro--gone {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.intro__inner {
+  max-width: 560px;
+  text-align: center;
+  animation: rise 2.2s ease both;
+}
+
+.intro__eyebrow {
+  margin: 0 0 14px;
+  font-size: 12px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.intro__title {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: clamp(44px, 8vw, 84px);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-shadow: 0 0 40px rgba(255, 201, 138, 0.35);
+}
+
+.intro__lede {
+  margin: 18px 0 34px;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 19px;
+  color: var(--ink-soft);
+}
+
+.intro__actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.intro__vrnote {
+  min-height: 1.2em;
+  margin: 14px 0 0;
+  font-size: 13px;
+  color: var(--ink-faint);
+}
+
+.intro__keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 22px;
+  margin: 34px 0 0;
+  font-size: 12px;
+  color: var(--ink-faint);
+}
+
+.intro__keys div {
+  display: flex;
+  gap: 6px;
+}
+
+.intro__keys dt {
+  color: var(--ink-soft);
+  letter-spacing: 0.06em;
+}
+
+.intro__keys dd {
+  margin: 0;
+}
+
+.btn {
+  min-width: 140px;
+  padding: 12px 26px;
+  border: 1px solid rgba(255, 201, 138, 0.4);
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--ink);
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: background 0.3s, border-color 0.3s, box-shadow 0.3s;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--glow);
+  box-shadow: 0 0 24px rgba(255, 201, 138, 0.25);
+}
+
+.btn--primary {
+  background: rgba(255, 201, 138, 0.16);
+  border-color: rgba(255, 201, 138, 0.7);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------------------------------------------------------------------- HUD */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  transition: opacity 1.2s ease;
+}
+
+.hud--hidden {
+  opacity: 0;
+}
+
+.hud__place {
+  position: absolute;
+  left: 28px;
+  bottom: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud__name {
+  font-family: var(--serif);
+  font-size: 22px;
+  color: var(--ink);
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+}
+
+.hud__depth {
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.hud__crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  opacity: 0;
+  transition: transform 0.25s, background 0.25s, opacity 0.3s;
+}
+
+.hud.is-locked .hud__crosshair {
+  opacity: 1;
+}
+
+.hud__crosshair.is-active {
+  transform: scale(2.2);
+  background: var(--glow);
+  box-shadow: 0 0 12px var(--glow);
+}
+
+.hud__target {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 28px);
+  transform: translateX(-50%);
+  font-family: var(--serif);
+  font-size: 16px;
+  font-style: italic;
+  white-space: nowrap;
+  color: var(--ink);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  transition: opacity 0.35s;
+}
+
+.hud__target.is-visible {
+  opacity: 1;
+}
+
+.hud__buttons {
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+  display: flex;
+  gap: 8px;
+}
+
+.icon-btn {
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgba(255, 201, 138, 0.3);
+  border-radius: 50%;
+  background: var(--glass);
+  color: var(--ink);
+  font-size: 16px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  transition: border-color 0.3s, opacity 0.3s;
+}
+
+.icon-btn[data-action='vr'] {
+  width: auto;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+
+.icon-btn:hover:not(:disabled) {
+  border-color: var(--glow);
+}
+
+.icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.icon-btn.is-off {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.hud__paused {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(6px);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  color: var(--ink-soft);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity 0.3s;
+}
+
+.hud.is-locked .hud__paused,
+.hud--hidden .hud__paused,
+.ui.is-vr .hud__paused {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud__toast {
+  position: absolute;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: var(--glass);
+  font-size: 13px;
+  color: var(--ink-soft);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+
+.hud__toast.is-visible {
+  opacity: 1;
+}
+
+.fatal {
+  position: fixed;
+  inset: auto 20px 20px 20px;
+  padding: 16px;
+  border-radius: 8px;
+  background: #3a1212;
+  color: #ffd6d6;
+  white-space: pre-wrap;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro__inner {
+    animation: none;
+  }
+}
