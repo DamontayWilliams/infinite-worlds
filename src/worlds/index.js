@@ -2,6 +2,7 @@ import { ThresholdWorld } from './ThresholdWorld.js';
 import { ChamberWorld } from './ChamberWorld.js';
 import { NewYorkWorld } from './nyc/NewYorkWorld.js';
 import { CoffeeShopWorld } from './coffeeshop/CoffeeShopWorld.js';
+import { CoffeeWorld } from './coffee/CoffeeWorld.js';
 
 /**
  * The list of every world type. To add a new kind of world:
@@ -12,6 +13,7 @@ import { CoffeeShopWorld } from './coffeeshop/CoffeeShopWorld.js';
 export function registerWorlds(manager) {
   manager.register('nyc', NewYorkWorld);
   manager.register('coffeeshop', CoffeeShopWorld);
+  manager.register('coffee', CoffeeWorld);
   manager.register('threshold', ThresholdWorld);
   manager.register('chamber', ChamberWorld);
 }
