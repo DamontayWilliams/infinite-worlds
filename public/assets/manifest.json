@@ -1,5 +1,45 @@
 {
-  "_readme": "List optional GLB models here (paths are relative to public/assets/). Empty lists = procedural stand-ins are used. See ASSETS.md.",
-  "vehicles": [],
-  "characters": []
+  "_readme": "Real 3D models used by the game (paths are relative to public/assets/). All CC0 \u2014 see ASSETS.md for sources and how they were optimized. Remove an entry and the game falls back to its procedural stand-in.",
+  "city": {
+    "kit": "models/city/downtown-kit.glb",
+    "mid": "models/city/downtown-kit-mid.glb"
+  },
+  "vehicles": [
+    {
+      "file": "models/vehicles/kenney-cars.glb"
+    }
+  ],
+  "characterAnimations": "models/characters/anims.glb",
+  "characters": [
+    {
+      "file": "models/characters/women_Casual.glb"
+    },
+    {
+      "file": "models/characters/men_Suit.glb"
+    },
+    {
+      "file": "models/characters/women_Formal.glb"
+    },
+    {
+      "file": "models/characters/men_Casual_Hoodie.glb"
+    },
+    {
+      "file": "models/characters/women_Worker.glb"
+    },
+    {
+      "file": "models/characters/men_Casual_2.glb"
+    },
+    {
+      "file": "models/characters/women_Suit.glb"
+    },
+    {
+      "file": "models/characters/men_Worker.glb"
+    },
+    {
+      "file": "models/characters/women_Punk.glb"
+    },
+    {
+      "file": "models/characters/men_Punk.glb"
+    }
+  ]
 }
