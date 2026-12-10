@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Player } from './Player.js';
 import { WorldManager } from './WorldManager.js';
 import { TransitionManager } from './TransitionManager.js';
+import { ComfortVignette } from './ComfortVignette.js';
 import { PortalSystem } from '../interaction/PortalSystem.js';
 import { DesktopControls } from '../controls/DesktopControls.js';
 import { VRControls } from '../controls/VRControls.js';
@@ -36,13 +37,14 @@ export class App {
 
     // ---- Scene + camera
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 200);
+    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 1000);
     this.player = new Player(this.camera, this.renderer);
     this.scene.add(this.player.rig);
 
     // ---- Systems
     this.audio = new AudioManager(this.camera);
     this.transitions = new TransitionManager(this.camera);
+    this.vignette = new ComfortVignette(this.camera);
     this.portals = new PortalSystem();
     this.worlds = new WorldManager({
       app: this,
@@ -115,8 +117,14 @@ export class App {
       position: new THREE.Vector3(portalPos.x + away.x * 2.6, this.player.rig.position.y, portalPos.z + away.z * 2.6),
       yaw: Math.atan2(away.x, away.z), // face back toward the portal
     };
-    this.audio.playWhoosh();
     this.desktop.resetMotion();
+    if (portal.zoom) {
+      // Shrink into it, scaling the world around this point (e.g. the coffee's surface).
+      const point = portal.zoomPoint ? portal.object.localToWorld(portal.zoomPoint.clone()) : portalPos;
+      this.worlds.go(portal.target, { returnPose, zoom: { point } });
+      return;
+    }
+    this.audio.playWhoosh();
     this.worlds.go(portal.target, { returnPose });
   }
 
@@ -147,6 +155,9 @@ export class App {
     this.player.onExitVR();
     this.desktop.enabled = true;
     this.ui.setVRActive(false);
+    this.vignette.update(1, 0);
+    this.vignette.strength = 0;
+    this.vignette.mesh.visible = false;
     this.#onResize();
     for (const id of ['left', 'right', 'c0', 'c1']) this.portals.setHover(id, null);
   }

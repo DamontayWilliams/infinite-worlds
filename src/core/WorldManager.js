@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clearTextureCache } from '../worlds/common/textures.js';
+import { smoothstep, scaleAbout } from './TransitionManager.js';
 
 /**
  * WorldManager — loads, unloads and switches between worlds, and remembers
@@ -55,11 +56,13 @@ export class WorldManager {
    * Travel to a new world. `returnPose` is where the player should reappear
    * if they come back here later.
    */
-  async go(descriptor, { returnPose } = {}) {
+  async go(descriptor, { returnPose, zoom } = {}) {
     if (this.transitions.busy) return false;
     const leaving = this.currentDescriptor;
     const pose = returnPose || this.player.getPose();
     const fadeColor = this.#fadeColorFor(descriptor);
+
+    if (zoom) return this.#zoomInto(descriptor, leaving, pose, zoom.point.clone(), fadeColor);
 
     return this.transitions.run(
       async () => {
@@ -77,6 +80,7 @@ export class WorldManager {
   async back() {
     if (!this.canGoBack) return false;
     const entry = this.history[this.history.length - 1];
+    if (entry.zoomPoint) return this.#zoomOutTo(entry);
     return this.transitions.run(
       async () => {
         this.history.pop();
@@ -105,6 +109,75 @@ export class WorldManager {
     if (!this.current) return;
     this.current.update(dt, elapsed);
     for (const p of this.current.portals) p.update(dt, elapsed);
+  }
+
+  // ------------------------------------------------------------ zoom travel
+
+  /**
+   * Shrink into something (e.g. the coffee mug):
+   *  1. The current world grows enormous around `point` (you seem to shrink).
+   *  2. While the view is covered, swap worlds.
+   *  3. The new world grows up around your feet from tiny to full size.
+   * The camera never moves; only the worlds scale. Comfortable in VR.
+   */
+  async #zoomInto(descriptor, leaving, pose, point, color) {
+    this.app.audio?.playWhoosh();
+    return this.transitions.runCustom(async (tr) => {
+      const old = this.current;
+      await tr.animate(1.9, (t) => {
+        scaleAbout(old.root, point, Math.pow(60, t * t * t)); // slow start, then a rush
+        tr.setVeil(smoothstep(0.55, 1, t), color);
+      });
+      if (leaving) {
+        this.history.push({ descriptor: leaving, pose, zoomPoint: point });
+        if (this.history.length > this.maxHistory) this.history.shift();
+      }
+      await this.#load(descriptor);
+      await this.#growIn(tr, 1 / 18, color);
+    });
+  }
+
+  /** The reverse: the world shrinks away beneath you, and the old one settles back down to size. */
+  async #zoomOutTo(entry) {
+    this.app.audio?.playWhoosh();
+    const color = this.#fadeColorFor(this.currentDescriptor);
+    return this.transitions.runCustom(async (tr) => {
+      const feet = this.#feet();
+      const old = this.current;
+      await tr.animate(1.4, (t) => {
+        scaleAbout(old.root, feet, Math.pow(1 / 18, t * t));
+        tr.setVeil(smoothstep(0.45, 1, t), color);
+      });
+      this.history.pop();
+      await this.#load(entry.descriptor, entry.pose);
+      const world = this.current;
+      const start = 60;
+      scaleAbout(world.root, entry.zoomPoint, start);
+      await tr.animate(1.9, (t) => {
+        const e = 1 - Math.pow(1 - t, 3); // fast at first, gently settling
+        scaleAbout(world.root, entry.zoomPoint, Math.pow(start, 1 - e));
+        tr.setVeil(1 - smoothstep(0, 0.4, t), color);
+      });
+      scaleAbout(world.root, entry.zoomPoint, 1);
+    });
+  }
+
+  /** New world starts tiny around your feet and grows to full size. */
+  async #growIn(tr, startScale, color) {
+    const world = this.current;
+    const feet = this.#feet();
+    scaleAbout(world.root, feet, startScale);
+    await tr.animate(2.0, (t) => {
+      const e = 1 - Math.pow(1 - t, 3);
+      scaleAbout(world.root, feet, Math.pow(startScale, 1 - e));
+      tr.setVeil(1 - smoothstep(0, 0.45, t), color);
+    });
+    scaleAbout(world.root, feet, 1);
+  }
+
+  #feet() {
+    const head = this.player.getHeadPosition(new THREE.Vector3());
+    return new THREE.Vector3(head.x, this.player.rig.position.y, head.z);
   }
 
   // ---------------------------------------------------------------- internals

@@ -32,7 +32,38 @@ export class TransitionManager {
     camera.add(this.veil);
 
     this.tween = null;
+    this.animations = [];
     this.busy = false;
+  }
+
+  /**
+   * Run `onUpdate(t)` every frame for `duration` seconds, with t going 0 → 1.
+   * Resolves when finished. The building block for custom transitions.
+   */
+  animate(duration, onUpdate) {
+    return new Promise((resolve) => {
+      this.animations.push({ duration: Math.max(0.001, duration), t: 0, onUpdate, resolve });
+    });
+  }
+
+  /** Set the veil (fade) directly: 0 = clear, 1 = fully covered. */
+  setVeil(opacity, color) {
+    if (color !== undefined) this.material.color.set(color);
+    this.material.opacity = opacity;
+    this.veil.visible = opacity > 0.001;
+  }
+
+  /** Like run(), but the whole sequence is up to you. Blocks other trips meanwhile. */
+  async runCustom(sequence) {
+    if (this.busy) return false;
+    this.busy = true;
+    try {
+      await sequence(this);
+    } finally {
+      this.busy = false;
+      this.setVeil(0);
+    }
+    return true;
   }
 
   /** Animate opacity to `to` over `duration` seconds. Resolves when done. */
@@ -65,6 +96,16 @@ export class TransitionManager {
 
   /** Called every frame by the App's render loop. */
   update(dt) {
+    if (this.animations.length) {
+      for (const a of [...this.animations]) {
+        a.t = Math.min(1, a.t + dt / a.duration);
+        a.onUpdate(a.t);
+        if (a.t >= 1) {
+          this.animations.splice(this.animations.indexOf(a), 1);
+          a.resolve();
+        }
+      }
+    }
     if (!this.tween) return;
     const tw = this.tween;
     tw.t = Math.min(1, tw.t + dt / tw.duration);
@@ -76,4 +117,21 @@ export class TransitionManager {
       tw.resolve();
     }
   }
+}
+
+/** Smoothstep between edges a and b. Handy for fades inside animations. */
+export function smoothstep(a, b, t) {
+  const x = Math.min(1, Math.max(0, (t - a) / (b - a)));
+  return x * x * (3 - 2 * x);
+}
+
+/**
+ * Scale an object about a fixed point in the world. Used for the "shrinking"
+ * effect: grow the whole world around the mug and it looks exactly as if you
+ * were shrinking into it — without moving the camera at all, which is what
+ * keeps it comfortable in VR.
+ */
+export function scaleAbout(object, point, scale) {
+  object.scale.setScalar(scale);
+  object.position.copy(point).multiplyScalar(1 - scale);
 }
