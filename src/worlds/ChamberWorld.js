@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BaseWorld } from './BaseWorld.js';
 import { Portal } from '../interaction/Portal.js';
 import { deriveSeed } from '../procedural/SeededRandom.js';
-import { worldNameFor, paletteFor, rootNoteFor } from '../procedural/WorldSeeds.js';
+import { worldNameFor, paletteFor } from '../procedural/WorldSeeds.js';
 import { makeGround, makeLights, makeMotes, makeSkyGlow, makeInstanced } from './common/environment.js';
 
 /**
@@ -63,7 +63,7 @@ export class ChamberWorld extends BaseWorld {
 
       const seed = deriveSeed(this.seed, `portal-${i}`);
       const name = worldNameFor(seed);
-      const portal = this.addPortal(
+      this.addPortal(
         new Portal({
           label: name,
           color: paletteFor(seed).glow,
@@ -71,10 +71,9 @@ export class ChamberWorld extends BaseWorld {
           target: { type: 'chamber', seed, params: { name } },
         })
       );
-      this.app.audio.addHum(portal.object, { frequency: rootNoteFor(seed) * 2, volume: 0.1 });
     });
 
-    this.app.audio.setAmbience({ root: rootNoteFor(this.seed), airiness: rng.range(0.3, 0.8) });
+    this.app.audio.setAmbience({ tone: rng.range(300, 900), volume: 0.04 });
   }
 
   #buildFormations(rng, pal, style, keepClear) {

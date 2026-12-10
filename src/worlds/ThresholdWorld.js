@@ -68,7 +68,7 @@ export class ThresholdWorld extends BaseWorld {
 
       const seed = deriveSeed(this.seed, `pedestal-${i}`);
       const name = worldNameFor(seed);
-      const portal = this.addPortal(
+      this.addPortal(
         new Portal({
           label: name,
           color: spot.color,
@@ -76,10 +76,9 @@ export class ThresholdWorld extends BaseWorld {
           target: { type: 'chamber', seed, params: { name } },
         })
       );
-      this.app.audio.addHum(portal.object, { frequency: [196, 246.9, 293.7][i], volume: 0.12 });
     });
 
-    this.app.audio.setAmbience({ root: 110, airiness: 0.6 });
+    this.app.audio.setAmbience({ tone: 700, volume: 0.04 });
   }
 
   #buildPillars(rng) {

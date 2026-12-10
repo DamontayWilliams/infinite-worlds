@@ -41,6 +41,11 @@ export class BaseWorld {
      * { minX, maxX, minZ, maxZ }. Kept deliberately simple: no physics engine.
      */
     this.obstacles = [];
+    /**
+     * Optional music for this world: a path under public/, e.g.
+     * 'audio/music/new-york.mp3'. Missing files are simply skipped.
+     */
+    this.music = null;
     /** Big solid meshes (walls, buildings) that block the pointer from portals behind them. */
     this.occluders = [];
   }
@@ -141,6 +146,11 @@ export class BaseWorld {
           if (value && value.isTexture) free(value);
         }
         free(m);
+      }
+      // Shadow-casting lights own a hidden "shadow map" texture; free it too.
+      if (obj.isLight) {
+        obj.shadow?.dispose?.();
+        obj.dispose?.();
       }
       if (obj.isAudio) {
         try {
