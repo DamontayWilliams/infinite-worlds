@@ -6,6 +6,8 @@ An explorable 3D website inspired by infinite-zoom art: every small thing holds 
 
 The Phase 1 engine is still underneath, along with its procedural test worlds. Look for *a stray light* hovering at the street corner.
 
+**Try it live:** https://damontaywilliams.github.io/infinite-worlds/ (works on a Meta Quest too: open it in the Quest Browser and press **Enter VR**)
+
 Source code: https://github.com/DamontayWilliams/infinite-worlds
 
 ---
@@ -99,6 +101,8 @@ npm run preview    # serves /dist so you can check it
 
 The `dist` folder is a static website. You can upload it to any host that serves HTTPS, such as Netlify, Vercel, GitHub Pages or Cloudflare Pages, and then open that URL on your Quest.
 
+**This project publishes itself automatically.** The file `.github/workflows/deploy.yml` tells GitHub that every push to `main` should install, build and publish the site to https://damontaywilliams.github.io/infinite-worlds/. It takes about a minute. You can watch it, or re-run it by hand, in the repository's **Actions** tab. GitHub Pages serves HTTPS, so the live site works on the Quest without any certificate warnings.
+
 ### Linking this folder to GitHub (one time)
 
 The code is on GitHub, but your Desktop folder isn't a Git repository yet. To connect the two, so you can save changes with `git commit` and upload them with `git push`, run this once in the VS Code terminal, inside this folder. You need Git installed (https://git-scm.com).
@@ -108,9 +112,12 @@ git init -b main
 git remote add origin https://github.com/DamontayWilliams/infinite-worlds.git
 git fetch origin
 git reset origin/main
+git checkout origin/main -- .github
 git branch --set-upstream-to=origin/main
 git status
 ```
+
+The `git checkout … -- .github` line brings down the publishing workflow (see section 4), which exists only on GitHub so far.
 
 `git status` should report nothing to commit, which means your folder and GitHub match. From then on, saving your work to GitHub takes three commands:
 
