@@ -1,33 +1,50 @@
 import * as THREE from 'three';
 
 /**
- * AudioManager — ambient soundscape + spatial (3D) sounds.
+ * AudioManager — environmental sound (positional, 3D) + a slot for music.
  *
- * Every sound is *synthesised* with the Web Audio API (oscillators and
- * filtered noise), so there are no audio files to download yet.
+ * Sound effects are synthesised with the Web Audio API from filtered noise
+ * (wind, steam, traffic, café murmur), so nothing needs downloading.
  *
- * "Spatial audio" means a sound has a position in the world: it gets louder
- * as you approach and pans left/right as you turn your head. Three.js does
- * this with THREE.PositionalAudio, which listens through an AudioListener
- * attached to the camera (your ears).
+ * MUSIC: there is deliberately no generated music. Each world can name a
+ * music file (e.g. `this.music = 'audio/music/new-york.mp3'`); drop your own
+ * tracks into public/audio/music/ — see the README there. If a file is
+ * missing, the world is simply quiet apart from its ambience.
  *
- * Browsers block audio until the user clicks something, so nothing plays
- * until start() is called from the "Begin" button or Enter VR.
+ * "Spatial audio": a THREE.PositionalAudio attached to an object gets louder
+ * as you approach and pans as you turn your head, heard through the
+ * AudioListener attached to the camera (your ears).
+ *
+ * Browsers block audio until the user clicks, so nothing plays until start().
  */
 export class AudioManager {
-  constructor(camera) {
+  constructor(camera, settings) {
+    this.settings = settings;
     this.listener = new THREE.AudioListener();
     camera.add(this.listener);
     this.ctx = this.listener.context;
     this.started = false;
     this.muted = false;
-    this.masterVolume = 0.9;
     this.worldSounds = [];
+    this.timers = [];
     this.ambience = null;
-    // Sounds requested before the user clicked "Begin" wait here.
-    this.pendingAmbience = null;
-    this.pendingHums = [];
-    this.noiseBuffer = this.#makeNoiseBuffer(2);
+    this.pending = []; // sounds requested before the first click
+    this.noiseBuffer = this.#makeNoiseBuffer(3);
+
+    // Music goes straight to the speakers (not positional) through its own volume knob.
+    this.musicGain = this.ctx.createGain();
+    this.musicGain.gain.value = settings?.get('musicVolume') ?? 0.6;
+    this.musicGain.connect(this.ctx.destination);
+    this.music = null; // { url, element, source, gain }
+
+    settings?.onChange((key, value) => {
+      if (key === 'soundVolume') this.#applyVolume();
+      if (key === 'musicVolume') this.musicGain.gain.setTargetAtTime(value, this.ctx.currentTime, 0.2);
+    });
+  }
+
+  get volume() {
+    return this.muted ? 0 : (this.settings?.get('soundVolume') ?? 0.9);
   }
 
   async start() {
@@ -38,189 +55,215 @@ export class AudioManager {
         /* some browsers need a second gesture; harmless */
       }
     }
-    if (!this.started) {
-      this.started = true;
-      this.listener.setMasterVolume(this.muted ? 0 : this.masterVolume);
-      if (this.pendingAmbience) this.setAmbience(this.pendingAmbience);
-      for (const { object, options, kind } of this.pendingHums) {
-        if (!object.parent) continue;
-        if (kind === 'chord') this.addChord(object, options);
-        else if (kind === 'noise') this.addNoise(object, options);
-        else this.addHum(object, options);
-      }
-      this.pendingAmbience = null;
-      this.pendingHums = [];
-    }
+    if (this.started) return;
+    this.started = true;
+    this.#applyVolume();
+    const queued = this.pending;
+    this.pending = [];
+    for (const job of queued) job();
+    if (this.wantedMusic) this.setMusic(this.wantedMusic);
   }
 
   toggleMute() {
     this.muted = !this.muted;
-    this.listener.setMasterVolume(this.muted ? 0 : this.masterVolume);
+    this.#applyVolume();
+    this.musicGain.gain.setTargetAtTime(this.muted ? 0 : (this.settings?.get('musicVolume') ?? 0.6), this.ctx.currentTime, 0.2);
     return this.muted;
   }
 
+  #applyVolume() {
+    this.listener.setMasterVolume(this.volume);
+  }
+
+  /** Run now if audio is unlocked, otherwise as soon as it is. */
+  #whenStarted(job) {
+    if (this.started) job();
+    else this.pending.push(job);
+  }
+
+  // ------------------------------------------------------------------ music
+
   /**
-   * A soft drone for the current world: two detuned tones and a breath of
-   * filtered "air". `root` is the base pitch in Hz — each world picks its own.
+   * Play a music file (path relative to the site, e.g. 'audio/music/cafe.mp3'),
+   * crossfading from whatever was playing. Pass null for silence.
    */
-  setAmbience(options = {}) {
-    if (!this.started) {
-      this.pendingAmbience = options;
-      return;
-    }
-    const { root = 110, airiness = 0.5, volume = 0.05 } = options;
+  setMusic(url) {
+    this.wantedMusic = url;
+    if (!this.started) return;
+    if (this.music?.url === url) return;
     const now = this.ctx.currentTime;
-    const out = this.listener.getInput();
-
-    // Fade the previous ambience out instead of cutting it.
-    if (this.ambience) {
-      const old = this.ambience;
-      old.gain.gain.cancelScheduledValues(now);
-      old.gain.gain.setTargetAtTime(0, now, 0.6);
-      setTimeout(() => old.nodes.forEach((n) => n.stop?.()), 4000);
+    if (this.music) {
+      const old = this.music;
+      old.gain.gain.setTargetAtTime(0, now, 0.8);
+      setTimeout(() => old.element.pause(), 4000);
+      this.music = null;
     }
-
+    if (!url) return;
+    const element = new Audio();
+    element.src = new URL(url, document.baseURI).href;
+    element.loop = true;
+    element.crossOrigin = 'anonymous';
     const gain = this.ctx.createGain();
     gain.gain.value = 0;
-    gain.gain.setTargetAtTime(volume, now, 1.5);
-    gain.connect(out);
-
-    const nodes = [];
-    for (const [ratio, detune, type] of [
-      [1, -4, 'sine'],
-      [1.5, 5, 'sine'],
-      [2, 2, 'triangle'],
-    ]) {
-      const osc = this.ctx.createOscillator();
-      osc.type = type;
-      osc.frequency.value = root * ratio;
-      osc.detune.value = detune;
-      const g = this.ctx.createGain();
-      g.gain.value = ratio === 1 ? 0.5 : 0.18;
-      osc.connect(g).connect(gain);
-      osc.start();
-      nodes.push(osc);
-    }
-
-    // Filtered noise = wind / room tone.
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    noise.loop = true;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 400 + airiness * 900;
-    filter.Q.value = 0.7;
-    const ng = this.ctx.createGain();
-    ng.gain.value = 0.35 * airiness;
-    // A very slow LFO makes the air "breathe".
-    const lfo = this.ctx.createOscillator();
-    lfo.frequency.value = 0.07;
-    const lfoGain = this.ctx.createGain();
-    lfoGain.gain.value = 250;
-    lfo.connect(lfoGain).connect(filter.frequency);
-    noise.connect(filter).connect(ng).connect(gain);
-    noise.start();
-    lfo.start();
-    nodes.push(noise, lfo);
-
-    this.ambience = { gain, nodes };
+    const source = this.ctx.createMediaElementSource(element);
+    source.connect(gain).connect(this.musicGain);
+    element.addEventListener('error', () => {
+      // No file there yet — that's fine, the world just has no music.
+      console.info(`[audio] No music file at ${url} (add one to public/${url} to hear it).`);
+    });
+    element.play().then(
+      () => gain.gain.setTargetAtTime(1, this.ctx.currentTime, 1.2),
+      () => {}
+    );
+    this.music = { url, element, source, gain };
   }
 
-  /** Attach a quiet humming tone to an object — you'll hear it in 3D. */
-  addHum(object, options = {}) {
-    if (!this.started) {
-      this.pendingHums.push({ object, options });
-      return null;
-    }
-    const { frequency = 220, volume = 0.25, refDistance = 0.8 } = options;
-    const sound = new THREE.PositionalAudio(this.listener);
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = frequency;
-    const shimmer = this.ctx.createOscillator();
-    shimmer.frequency.value = 0.3 + Math.random() * 0.3;
-    const shimmerGain = this.ctx.createGain();
-    shimmerGain.gain.value = 6;
-    shimmer.connect(shimmerGain).connect(osc.detune);
-    osc.start();
-    shimmer.start();
+  // ---------------------------------------------------------- environment
 
-    sound.setNodeSource(osc);
-    sound.setRefDistance(refDistance);
-    sound.setRolloffFactor(1.6);
-    sound.setDistanceModel('exponential');
-    sound.setVolume(volume);
-    sound.userData.extraNodes = [shimmer];
-    object.add(sound);
-    this.worldSounds.push({ sound, nodes: [osc, shimmer] });
-    return sound;
+  /**
+   * Background air for the current world: filtered noise that slowly
+   * "breathes". `tone` shapes it: low = distant traffic rumble / room tone,
+   * higher = wind. No pitched notes — music is left to real tracks.
+   */
+  setAmbience({ tone = 500, width = 0.8, volume = 0.05, rumble = 0 } = {}) {
+    this.#whenStarted(() => {
+      const now = this.ctx.currentTime;
+      if (this.ambience) {
+        const old = this.ambience;
+        old.gain.gain.setTargetAtTime(0, now, 0.6);
+        setTimeout(() => old.nodes.forEach((n) => n.stop?.()), 4000);
+      }
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      gain.gain.setTargetAtTime(volume, now, 1.5);
+      gain.connect(this.listener.getInput());
+      const nodes = [];
+      const layer = (freq, q, level, lfoRate) => {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        src.playbackRate.value = 0.9 + Math.random() * 0.2;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = freq;
+        filter.Q.value = q;
+        const g = this.ctx.createGain();
+        g.gain.value = level;
+        const lfo = this.ctx.createOscillator();
+        lfo.frequency.value = lfoRate;
+        const lfoGain = this.ctx.createGain();
+        lfoGain.gain.value = freq * 0.4;
+        lfo.connect(lfoGain).connect(filter.frequency);
+        src.connect(filter).connect(g).connect(gain);
+        src.start();
+        lfo.start();
+        nodes.push(src, lfo);
+      };
+      layer(tone, 1 / width, 1, 0.06);
+      if (rumble > 0) layer(90, 0.6, rumble, 0.03); // low city rumble
+      this.ambience = { gain, nodes };
+    });
+  }
+
+  /** Filtered noise coming from an object: steam, a passing car, wind in a gap. */
+  addNoise(object, { frequency = 1200, q = 0.8, volume = 0.2, refDistance = 1, rolloff = 1.8 } = {}) {
+    this.#whenStarted(() => {
+      if (!object.parent) return;
+      const sound = new THREE.PositionalAudio(this.listener);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+      src.playbackRate.value = 0.85 + Math.random() * 0.3;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = frequency;
+      filter.Q.value = q;
+      src.connect(filter);
+      src.start(this.ctx.currentTime, Math.random() * 2);
+      sound.setNodeSource(filter);
+      sound.setRefDistance(refDistance);
+      sound.setRolloffFactor(rolloff);
+      sound.setVolume(volume);
+      object.add(sound);
+      this.worldSounds.push({ sound, nodes: [src] });
+    });
   }
 
   /**
-   * A soft sustained chord coming from an object, e.g. warm music drifting out
-   * of the café door. Same idea as addHum, with several notes.
+   * Café murmur: several bands of noise whose loudness wobbles at
+   * speech-like rates, so it reads as many quiet, distant conversations.
    */
-  addChord(object, { frequencies = [220, 277.2, 329.6], volume = 0.2, refDistance = 1.5 } = {}) {
-    if (!this.started) {
-      this.pendingHums.push({ object, options: { frequencies, volume, refDistance }, kind: 'chord' });
-      return null;
-    }
-    const sound = new THREE.PositionalAudio(this.listener);
-    const mix = this.ctx.createGain();
-    mix.gain.value = 1 / frequencies.length;
-    const nodes = [];
-    frequencies.forEach((f, i) => {
-      const osc = this.ctx.createOscillator();
-      osc.type = i === 0 ? 'triangle' : 'sine';
-      osc.frequency.value = f;
-      // Each note swells gently in and out at its own slow pace.
-      const g = this.ctx.createGain();
-      g.gain.value = 0.6;
-      const lfo = this.ctx.createOscillator();
-      lfo.frequency.value = 0.05 + i * 0.03;
-      const lfoGain = this.ctx.createGain();
-      lfoGain.gain.value = 0.35;
-      lfo.connect(lfoGain).connect(g.gain);
-      osc.connect(g).connect(mix);
-      osc.start();
-      lfo.start();
-      nodes.push(osc, lfo);
+  addMurmur(object, { volume = 0.35, refDistance = 3 } = {}) {
+    this.#whenStarted(() => {
+      if (!object.parent) return;
+      const sound = new THREE.PositionalAudio(this.listener);
+      const mix = this.ctx.createGain();
+      mix.gain.value = 0.5;
+      const nodes = [];
+      for (const [freq, rate] of [[320, 3.1], [520, 4.3], [780, 2.6], [1100, 5.2]]) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = freq;
+        filter.Q.value = 2.5;
+        const amp = this.ctx.createGain();
+        amp.gain.value = 0.35;
+        const lfo = this.ctx.createOscillator();
+        lfo.frequency.value = rate * (0.8 + Math.random() * 0.4);
+        const depth = this.ctx.createGain();
+        depth.gain.value = 0.3;
+        lfo.connect(depth).connect(amp.gain);
+        src.connect(filter).connect(amp).connect(mix);
+        src.start(this.ctx.currentTime, Math.random() * 2);
+        lfo.start();
+        nodes.push(src, lfo);
+      }
+      sound.setNodeSource(mix);
+      sound.setRefDistance(refDistance);
+      sound.setRolloffFactor(1.2);
+      sound.setVolume(volume);
+      object.add(sound);
+      this.worldSounds.push({ sound, nodes });
     });
-    sound.setNodeSource(mix);
-    sound.setRefDistance(refDistance);
-    sound.setRolloffFactor(1.4);
-    sound.setVolume(volume);
-    object.add(sound);
-    this.worldSounds.push({ sound, nodes });
-    return sound;
   }
 
-  /** Filtered noise from an object: steam, a fountain, wind through a gap. */
-  addNoise(object, { frequency = 1200, q = 0.8, volume = 0.2, refDistance = 1 } = {}) {
-    if (!this.started) {
-      this.pendingHums.push({ object, options: { frequency, q, volume, refDistance }, kind: 'noise' });
-      return null;
-    }
-    const sound = new THREE.PositionalAudio(this.listener);
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    src.loop = true;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = frequency;
-    filter.Q.value = q;
-    src.connect(filter);
-    src.start();
-    sound.setNodeSource(filter);
-    sound.setRefDistance(refDistance);
-    sound.setRolloffFactor(1.8);
-    sound.setVolume(volume);
-    object.add(sound);
-    this.worldSounds.push({ sound, nodes: [src] });
-    return sound;
+  /**
+   * Occasional short "tink" sounds — a spoon against a cup, a saucer set
+   * down. Random intervals so it never sounds like a loop.
+   */
+  addClinks(object, { volume = 0.15, every = [3, 9] } = {}) {
+    this.#whenStarted(() => {
+      if (!object.parent) return;
+      const sound = new THREE.PositionalAudio(this.listener);
+      const out = this.ctx.createGain();
+      sound.setNodeSource(out);
+      sound.setRefDistance(2);
+      sound.setVolume(volume);
+      object.add(sound);
+      const tink = () => {
+        if (!sound.parent) return;
+        const t = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = 2400 + Math.random() * 1800;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.5, t + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25 + Math.random() * 0.2);
+        osc.connect(g).connect(out);
+        osc.start(t);
+        osc.stop(t + 0.5);
+        const id = setTimeout(tink, (every[0] + Math.random() * (every[1] - every[0])) * 1000);
+        this.timers.push(id);
+      };
+      this.timers.push(setTimeout(tink, Math.random() * every[1] * 1000));
+      this.worldSounds.push({ sound, nodes: [] });
+    });
   }
 
-  /** A short soft "whoosh" when travelling between worlds. */
+  /** A soft "whoosh" when travelling between worlds. */
   playWhoosh() {
     if (!this.started) return;
     const now = this.ctx.currentTime;
@@ -243,7 +286,9 @@ export class AudioManager {
 
   /** Stop every sound that belonged to the world being unloaded. */
   clearWorldSounds() {
-    this.pendingHums = [];
+    this.pending = this.pending.filter((job) => job.keep);
+    for (const id of this.timers) clearTimeout(id);
+    this.timers = [];
     for (const { sound, nodes } of this.worldSounds) {
       for (const n of nodes) {
         try {
