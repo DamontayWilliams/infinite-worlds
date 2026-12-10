@@ -12,6 +12,10 @@ import * as THREE from 'three';
 const cache = new Map();
 
 export function clearTextureCache() {
+  // Free them too: with streaming, some cached textures may no longer be in
+  // the scene when a world closes (their chunk unloaded earlier), so the
+  // world's own clean-up wouldn't find them.
+  for (const t of cache.values()) t?.dispose?.();
   cache.clear();
 }
 
@@ -20,6 +24,7 @@ function cached(key, make) {
   // A disposed texture has no image data on the GPU any more: rebuild it.
   if (hit && !hit.userData.disposed) return hit;
   const tex = make();
+  tex.userData.cached = true; // shared: streaming chunks must not free it on unload
   tex.addEventListener('dispose', () => (tex.userData.disposed = true));
   cache.set(key, tex);
   return tex;
