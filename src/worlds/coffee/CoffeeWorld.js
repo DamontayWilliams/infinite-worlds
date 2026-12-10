@@ -326,7 +326,7 @@ export class CoffeeWorld extends BaseWorld {
           skin.material.opacity = 0.22 + amount * 0.18;
           glow.material.opacity = 0.25 + amount * 0.35;
         },
-        target: { type: 'coffeeshop', seed: 1, params: { name: 'Café Lumen' } },
+        target: { type: 'nyc', seed: 1, params: { name: 'New York' } },
       })
     );
     this.obstacles.push({ x: -3.8, z: 1.8, r: 0.6 });
