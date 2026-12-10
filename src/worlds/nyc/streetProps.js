@@ -9,27 +9,52 @@ import { mergeAll, colorize, place, softDotTexture } from '../common/environment
  * 300 little parts still costs only a few draw calls.
  */
 
-/** Streetlights. Returns { mesh, heads, glows, pools, positions }. */
-export function buildStreetlights(spots) {
+/**
+ * Classic New York "bishop's crook" streetlights: a fluted cast-iron post on a
+ * flared base, curving over the road to a lantern. The post's outline is a
+ * lathe profile; the crook is a tube along a curve. All posts share one mesh.
+ */
+export function buildStreetlights(spots, { envMap = null, shadows = false } = {}) {
   const metal = [];
   const heads = [];
   const glowPositions = [];
   const pools = [];
+  const reflections = [];
+  const post = new THREE.LatheGeometry(
+    [[0.2, 0], [0.2, 0.12], [0.15, 0.2], [0.14, 0.55], [0.1, 0.7], [0.085, 0.8], [0.07, 4.6], [0.09, 4.7], [0.06, 4.8], [0, 4.85]].map(([r, y]) => new THREE.Vector2(r, y)),
+    12
+  );
   for (const { x, z, side } of spots) {
-    // side: +1 = right curb (arm reaches toward -x, over the road)
-    metal.push(colorize(place(new THREE.CylinderGeometry(0.07, 0.11, 5.4, 8), [x, 2.7, z]), 0x1f2622));
-    metal.push(colorize(place(new THREE.CylinderGeometry(0.16, 0.2, 0.5, 8), [x, 0.25, z]), 0x1f2622));
-    metal.push(colorize(place(new THREE.BoxGeometry(1.3, 0.08, 0.08), [x - side * 0.6, 5.35, z]), 0x1f2622));
-    const hx = x - side * 1.2;
-    metal.push(colorize(place(new THREE.ConeGeometry(0.32, 0.28, 10, 1, true), [hx, 5.25, z]), 0x1f2622));
-    heads.push(place(new THREE.SphereGeometry(0.16, 10, 6), [hx, 5.12, z]));
-    glowPositions.push(hx, 5.05, z);
+    // side: +1 = right curb (the crook reaches toward -x, over the road)
+    metal.push(colorize(place(post.clone(), [x, 0.15, z]), 0x1a221e));
+    const curve = new THREE.CubicBezierCurve3(
+      new THREE.Vector3(x, 4.7, z),
+      new THREE.Vector3(x, 5.6, z),
+      new THREE.Vector3(x - side * 0.9, 5.7, z),
+      new THREE.Vector3(x - side * 1.25, 5.3, z)
+    );
+    metal.push(colorize(new THREE.TubeGeometry(curve, 12, 0.05, 6), 0x1a221e));
+    const hx = x - side * 1.25;
+    metal.push(colorize(place(new THREE.ConeGeometry(0.3, 0.22, 12, 1, true), [hx, 5.2, z]), 0x1a221e));
+    heads.push(place(new THREE.CylinderGeometry(0.17, 0.12, 0.3, 12), [hx, 4.98, z]));
+    glowPositions.push(hx, 4.95, z);
     pools.push(place(new THREE.CircleGeometry(3.2, 24).rotateX(-Math.PI / 2), [hx, 0.03, z]));
+    // On wet asphalt, a lamp makes a long shimmering streak of reflection.
+    reflections.push(place(new THREE.PlaneGeometry(0.7, 5.5).rotateX(-Math.PI / 2), [hx, 0.025, z]));
   }
+  post.dispose();
   const group = new THREE.Group();
   group.name = 'Streetlights';
-  group.add(new THREE.Mesh(mergeAll(metal, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+  const posts = new THREE.Mesh(mergeAll(metal, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.6, roughness: 0.45, envMap }));
+  posts.castShadow = shadows;
+  group.add(posts);
   group.add(new THREE.Mesh(mergeAll(heads, { uv: false, color: false }), new THREE.MeshBasicMaterial({ color: 0xffe2b0 })));
+  group.add(
+    new THREE.Mesh(
+      mergeAll(reflections, { color: false }),
+      new THREE.MeshBasicMaterial({ map: softDotTexture(64), color: 0xffb870, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending })
+    )
+  );
 
   // Glows: one Points object = one draw call for every lamp's halo.
   const glowGeo = new THREE.BufferGeometry();
@@ -71,7 +96,7 @@ export function buildStreetlights(spots) {
  * trunk plus a fan of branches (thin tilted cylinders) that split once more;
  * the lights are dotted along the branches.
  */
-export function buildTrees(spots, rng) {
+export function buildTrees(spots, rng, { shadows = false } = {}) {
   const wood = [];
   const lights = [];
   const up = new THREE.Vector3(0, 1, 0);
@@ -110,7 +135,9 @@ export function buildTrees(spots, rng) {
   }
   const group = new THREE.Group();
   group.name = 'Trees';
-  group.add(new THREE.Mesh(mergeAll(wood, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+  const trunks = new THREE.Mesh(mergeAll(wood, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
+  trunks.castShadow = shadows;
+  group.add(trunks);
   const lightGeo = new THREE.BufferGeometry();
   lightGeo.setAttribute('position', new THREE.Float32BufferAttribute(lights, 3));
   const fairy = new THREE.Points(
@@ -130,34 +157,8 @@ export function buildTrees(spots, rng) {
   return group;
 }
 
-/** Parked cars along both curbs. Some are yellow cabs. */
-export function buildCars(spots, rng) {
-  const parts = [];
-  const palette = [0x8a3a34, 0x3f5878, 0x6a7078, 0x9a9284, 0x4a4e58, 0x5e7660, 0xb8b0a0];
-  for (const { x, z, facing } of spots) {
-    const taxi = rng.chance(0.4);
-    const body = taxi ? 0xe3b22c : rng.pick(palette);
-    const car = [
-      colorize(place(new THREE.BoxGeometry(1.8, 0.62, 4.4), [0, 0.62, 0]), body),
-      colorize(place(new THREE.BoxGeometry(1.62, 0.52, 2.2), [0, 1.18, -0.15]), 0x2a3442),
-      colorize(place(new THREE.BoxGeometry(1.66, 0.06, 2.0), [0, 1.46, -0.15]), body),
-      colorize(place(new THREE.BoxGeometry(1.4, 0.12, 0.05), [0, 0.72, 2.21]), 0xfff1c8), // headlights
-      colorize(place(new THREE.BoxGeometry(1.5, 0.1, 0.05), [0, 0.78, -2.21]), 0x8a1a1a), // tail lights
-    ];
-    if (taxi) car.push(colorize(place(new THREE.BoxGeometry(0.55, 0.16, 0.22), [0, 1.57, -0.15]), 0xfff3c4));
-    for (const [wx, wz] of [[-0.84, 1.4], [0.84, 1.4], [-0.84, -1.4], [0.84, -1.4]]) {
-      car.push(colorize(place(new THREE.CylinderGeometry(0.33, 0.33, 0.24, 12), [wx, 0.33, wz], [0, 0, Math.PI / 2]), 0x111111));
-    }
-    for (const g of car) place(g, [x, 0, z], [0, facing > 0 ? 0 : Math.PI, 0]);
-    parts.push(...car);
-  }
-  const mesh = new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true }));
-  mesh.name = 'Cars';
-  return mesh;
-}
-
 /** Benches, hydrants, bins. `items` = [{ type, x, z, rotation }]. */
-export function buildFurniture(items) {
+export function buildFurniture(items, { shadows = false } = {}) {
   const parts = [];
   for (const it of items) {
     const local = [];
@@ -175,8 +176,9 @@ export function buildFurniture(items) {
     for (const g of local) place(g, [it.x, 0.15, it.z], [0, it.rotation || 0, 0]);
     parts.push(...local);
   }
-  const mesh = new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const mesh = new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2, side: THREE.DoubleSide }));
   mesh.name = 'StreetFurniture';
+  mesh.castShadow = shadows;
   return mesh;
 }
 

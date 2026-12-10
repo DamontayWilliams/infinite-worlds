@@ -3,9 +3,12 @@ import { BaseWorld } from '../BaseWorld.js';
 import { Portal } from '../../interaction/Portal.js';
 import { deriveSeed } from '../../procedural/SeededRandom.js';
 import { makeSkyDome, makeSkyGlow, mergeAll, colorize, place } from '../common/environment.js';
-import { asphaltTexture, sidewalkTexture, signTexture, awningTexture, cafeInteriorTexture } from '../common/textures.js';
+import { signTexture, awningTexture, cafeInteriorTexture } from '../common/textures.js';
 import { buildCity, buildSkyline } from './buildings.js';
-import { buildStreetlights, buildTrees, buildCars, buildFurniture, buildSnow } from './streetProps.js';
+import { buildStreetlights, buildTrees, buildFurniture, buildSnow } from './streetProps.js';
+import { Traffic } from './vehicles.js';
+import { Pedestrians } from './pedestrians.js';
+import { asphaltPBR, concretePBR, applyPBR } from '../../graphics/ProceduralPBR.js';
 import { createSteam } from '../props/CoffeeMug.js';
 
 /**
@@ -30,15 +33,24 @@ export class NewYorkWorld extends BaseWorld {
   static fadeColor = 0x0e1220;
 
   async build() {
+    this.music = 'audio/music/new-york.mp3'; // add your own track there (see public/audio/music/README.md)
     const rng = this.rng;
     this.atmosphere = { background: 0x1a2238, fogColor: 0x232a40, fogNear: 22, fogFar: 120 };
-    this.spawn = { position: new THREE.Vector3(2.2, 0, 16), yaw: -0.25 };
+    this.spawn = { position: new THREE.Vector3(6.0, 0, 16), yaw: -0.1 }; // on the sidewalk, facing the café
     this.bounds = { minX: -7.7, maxX: 7.7, minZ: -78, maxZ: 26 };
+    // Night-sky HDRI for reflections on glass, car paint and wet asphalt.
+    this.environment = { hdri: 'night', intensity: 0.6 };
+    this.preset = this.app.graphics.preset;
+    this.shadows = this.preset.shadows;
+
+    // Optional real models (see ASSETS.md); loaded in the background while the sky is built.
+    const assetsReady = Promise.all([this.app.assets.group('vehicles'), this.app.assets.group('characters')]);
 
     this.#buildSkyAndLight();
     this.#buildGround();
     this.#buildBlocks(rng);
-    this.#buildStreetLife(rng);
+    const [carModels, peopleModels] = await assetsReady;
+    this.#buildStreetLife(rng, carModels, peopleModels);
     this.#buildCafe();
     this.#buildSteam();
     this.#buildStrayLight();
@@ -46,8 +58,8 @@ export class NewYorkWorld extends BaseWorld {
     this.snow = buildSnow();
     this.root.add(this.snow);
 
-    // Sound: low city air, plus warm music drifting from the café door.
-    this.app.audio.setAmbience({ root: 87.3, airiness: 0.85, volume: 0.045 });
+    // Sound: distant city rumble and wind. (No music — see public/audio/music.)
+    this.app.audio.setAmbience({ tone: 380, width: 1.2, volume: 0.05, rumble: 0.8 });
   }
 
   // ---------------------------------------------------------------- pieces
@@ -59,10 +71,13 @@ export class NewYorkWorld extends BaseWorld {
     this.root.add(buildSkyline(this.rng.fork('skyline')));
 
     // Cool moonlight from above, warm-ish bounce from below.
-    this.root.add(new THREE.HemisphereLight(0x9aa6cc, 0x4a3a30, 1.35));
-    const moon = new THREE.DirectionalLight(0xaab8e8, 0.55);
-    moon.position.set(-20, 40, -30);
-    this.root.add(moon);
+    // Cool moonlight from above, warm bounce from below. The moon casts the
+    // shadows: a shadow box ~50 m wide that follows you (see update()).
+    this.root.add(new THREE.HemisphereLight(0x9aa6cc, 0x4a3a30, 0.9));
+    this.moon = new THREE.DirectionalLight(0xb4c2f0, 0.9);
+    this.moonOffset = new THREE.Vector3(-18, 40, -24);
+    this.app.graphics.configureShadowLight(this.moon, { size: 50 });
+    this.root.add(this.moon, this.moon.target);
 
     // Only two real point lights (they cost the most per pixel): the café
     // front and the lamp nearest where you arrive.
@@ -75,25 +90,25 @@ export class NewYorkWorld extends BaseWorld {
   }
 
   #buildGround() {
-    const asphalt = asphaltTexture().clone();
-    asphalt.needsUpdate = true;
-    asphalt.repeat.set(2, (STREET_MAX_Z - STREET_MIN_Z) / 4);
-    const roadMat = new THREE.MeshLambertMaterial({ map: asphalt });
+    // Wet asphalt (PBR): grain bumps + shiny puddles that mirror the night.
     const length = STREET_MAX_Z - STREET_MIN_Z;
+    const roadMat = applyPBR(new THREE.MeshStandardMaterial({ metalness: 0, envMapIntensity: 0.45 }), asphaltPBR(), 2, length / 4);
     const road = new THREE.Mesh(new THREE.PlaneGeometry(8, length).rotateX(-Math.PI / 2), roadMat);
     road.position.set(0, 0, (STREET_MAX_Z + STREET_MIN_Z) / 2);
+    road.receiveShadow = this.shadows;
     this.root.add(this.addTeleportSurface(road));
 
     // Cross street (two halves, so it doesn't overlap the main road).
+    const crossMat = applyPBR(new THREE.MeshStandardMaterial({ envMapIntensity: 0.45 }), asphaltPBR(), 70 / 4, 2);
     for (const sx of [-1, 1]) {
-      const half = new THREE.Mesh(new THREE.PlaneGeometry(70, CROSS_HALF * 2).rotateX(-Math.PI / 2), roadMat);
+      const half = new THREE.Mesh(new THREE.PlaneGeometry(70, CROSS_HALF * 2).rotateX(-Math.PI / 2), crossMat);
       half.position.set(sx * (4 + 35), 0, CROSS_Z);
+      half.receiveShadow = this.shadows;
       this.root.add(half);
     }
 
-    // Sidewalks: raised 15 cm slabs, broken by the cross street.
-    const walk = sidewalkTexture();
-    const walkMat = new THREE.MeshLambertMaterial({ map: walk });
+    // Sidewalks: raised 15 cm concrete slabs, broken by the cross street.
+    const walkMat = applyPBR(new THREE.MeshStandardMaterial(), concretePBR(), 1, 1);
     const segments = [
       [CROSS_Z + CROSS_HALF, STREET_MAX_Z],
       [STREET_MIN_Z, CROSS_Z - CROSS_HALF],
@@ -103,8 +118,9 @@ export class NewYorkWorld extends BaseWorld {
         const len = z1 - z0;
         const geo = new THREE.BoxGeometry(4, 0.15, len);
         const uv = geo.attributes.uv;
-        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * (len / 2));
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (4 / 3), uv.getY(i) * (len / 3));
         const slab = new THREE.Mesh(geo, walkMat);
+        slab.receiveShadow = this.shadows;
         slab.position.set(side * 6, 0.075, (z0 + z1) / 2);
         this.root.add(this.addTeleportSurface(slab));
       }
@@ -121,7 +137,9 @@ export class NewYorkWorld extends BaseWorld {
         marks.push(colorize(place(new THREE.PlaneGeometry(0.45, 2.2).rotateX(-Math.PI / 2), [x, 0.012, cz]), 0xcfcac0));
       }
     }
-    this.root.add(new THREE.Mesh(mergeAll(marks, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    const markings = new THREE.Mesh(mergeAll(marks, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }));
+    markings.receiveShadow = this.shadows;
+    this.root.add(markings);
   }
 
   #buildBlocks(rng) {
@@ -168,7 +186,7 @@ export class NewYorkWorld extends BaseWorld {
     // Café Lumen's own building: a four-storey brick walk-up (its ground floor is custom).
     plots.push({ x: CAFE.front + 7, z: (CAFE.zMin + CAFE.zMax) / 2, width: CAFE.zMax - CAFE.zMin, depth: 14, height: 13.5, style: 'brick', side: 1, shop: false });
 
-    const city = buildCity(plots, rng);
+    const city = buildCity(plots, rng, { shadows: this.shadows });
     this.root.add(city);
     // Buildings block the pointer: no selecting a portal through a wall.
     this.occluders.push(...city.children.filter((c) => c.name.startsWith('Buildings')));
@@ -182,14 +200,14 @@ export class NewYorkWorld extends BaseWorld {
     return { x: side * (8 + depth / 2), z: (z0 + z1) / 2, width, depth, height, style, side };
   }
 
-  #buildStreetLife(rng) {
+  #buildStreetLife(rng, carModels, peopleModels) {
     // Streetlights every 13 m, alternating sides a little.
     const lamps = [];
     for (let z = 74; z > STREET_MIN_Z; z -= 13) {
       if (Math.abs(z - CROSS_Z) < CROSS_HALF + 1.5) continue;
       lamps.push({ x: 4.55, z, side: 1 }, { x: -4.55, z: z - 6.5, side: -1 });
     }
-    this.root.add(buildStreetlights(lamps));
+    this.root.add(buildStreetlights(lamps, { shadows: this.shadows }));
     for (const l of lamps) this.obstacles.push({ x: l.x, z: l.z, r: 0.2 });
 
     // Trees between the lamps (kept away from the café door and the corner).
@@ -204,20 +222,52 @@ export class NewYorkWorld extends BaseWorld {
         this.obstacles.push({ x: side * 5.1, z: tz, r: 0.55 });
       }
     }
-    this.trees = buildTrees(trees, rng);
+    this.trees = buildTrees(trees, rng, { shadows: this.shadows });
     this.root.add(this.trees);
 
-    // Parked cars hugging both curbs.
-    const cars = [];
+    // Parked cars hugging both curbs, plus moving traffic in the two middle lanes.
+    const parked = [];
     for (const side of [-1, 1]) {
-      for (let z = 76; z > STREET_MIN_Z; z -= rng.range(5.2, 9)) {
+      for (let z = 76; z > STREET_MIN_Z; z -= rng.range(5.6, 9)) {
         if (Math.abs(z - CROSS_Z) < CROSS_HALF + 3.5) continue;
-        if (rng.chance(0.3)) continue;
-        cars.push({ x: side * 2.9, z, facing: side > 0 ? -1 : 1 });
-        this.obstacles.push({ minX: side * 2.9 - 0.95, maxX: side * 2.9 + 0.95, minZ: z - 2.25, maxZ: z + 2.25 });
+        if (rng.chance(0.35)) continue;
+        parked.push({ x: side * 2.95, z, facing: side > 0 ? -1 : 1 });
       }
     }
-    this.root.add(buildCars(cars, rng));
+    this.traffic = new Traffic({
+      parked,
+      lanes: [
+        { x: -1.05, dir: 1, speed: 9 },
+        { x: 1.05, dir: -1, speed: 8 },
+      ],
+      movingCount: this.preset.traffic,
+      zMin: STREET_MIN_Z,
+      zMax: STREET_MAX_Z,
+      rng: rng.fork('traffic'),
+      glbs: carModels,
+      audio: this.app.audio,
+      castShadow: this.shadows,
+    });
+    this.root.add(this.traffic.group);
+    this.obstacles.push(...this.traffic.parkedObstacles());
+
+    // People on the sidewalks; a few waiting near the café and the corner.
+    this.people = new Pedestrians({
+      count: this.preset.pedestrians,
+      lanes: [{ x: -6.3 }, { x: -7.1 }, { x: 6.3 }, { x: 7.1 }],
+      idlers: [
+        { x: 6.9, z: -2.6, facing: Math.PI / 2 }, // looking in the café window
+        { x: -6.5, z: CROSS_Z + CROSS_HALF + 2.6, facing: Math.PI }, // waiting at the corner
+        { x: 5.6, z: 9.4, facing: -Math.PI / 2 },
+      ],
+      zMin: STREET_MIN_Z + 20,
+      zMax: 40,
+      rng: rng.fork('people'),
+      glbs: peopleModels,
+      castShadow: this.shadows,
+    });
+    this.root.add(this.people.group);
+    this.obstacles.push(...this.people.idleObstacles());
 
     const furniture = [
       { type: 'bench', x: 7.3, z: -12.5, rotation: -Math.PI / 2 },
@@ -227,7 +277,7 @@ export class NewYorkWorld extends BaseWorld {
       { type: 'bin', x: 4.6, z: -10 },
       { type: 'bin', x: -4.6, z: 12 },
     ];
-    this.root.add(buildFurniture(furniture));
+    this.root.add(buildFurniture(furniture, { shadows: this.shadows }));
     this.obstacles.push(
       { minX: 6.9, maxX: 7.8, minZ: -13.5, maxZ: -11.5 },
       { minX: -7.8, maxX: -6.9, minZ: 3, maxZ: 5 },
@@ -245,7 +295,7 @@ export class NewYorkWorld extends BaseWorld {
     group.name = 'CafeLumen';
 
     // Dark green painted frame around the whole ground floor.
-    const frameMat = new THREE.MeshLambertMaterial({ color: 0x1f3a33 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1f3a33, roughness: 0.45, metalness: 0.1 });
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.25, 4.2, CAFE.zMax - CAFE.zMin), frameMat);
     frame.position.set(f - 0.12, 2.1, CAFE.doorZ);
     group.add(frame);
@@ -268,7 +318,7 @@ export class NewYorkWorld extends BaseWorld {
     // Striped awning, tilted out over the sidewalk.
     const awning = new THREE.Mesh(
       new THREE.PlaneGeometry(CAFE.zMax - CAFE.zMin - 0.4, 1.6),
-      new THREE.MeshLambertMaterial({ map: awningTexture('#1f3a33', '#efe2c8'), side: THREE.DoubleSide })
+      new THREE.MeshStandardMaterial({ map: awningTexture('#1f3a33', '#efe2c8'), side: THREE.DoubleSide, roughness: 0.9 })
     );
     awning.material.map.repeat.set(4, 1);
     awning.position.set(f - 0.85, 3.55, CAFE.doorZ);
@@ -301,12 +351,13 @@ export class NewYorkWorld extends BaseWorld {
         target: { type: 'coffeeshop', seed: deriveSeed(this.seed, 'cafe-lumen'), params: { name: 'Café Lumen' } },
       })
     );
-    this.app.audio.addChord(portal.object, { frequencies: [220, 277.18, 329.63, 415.3], volume: 0.35, refDistance: 2.5 });
+    // Muffled chatter from inside the café, heard near the door.
+    this.app.audio.addMurmur(portal.object, { volume: 0.14, refDistance: 1.5 });
   }
 
   #makeDoor() {
     const group = new THREE.Group();
-    const wood = new THREE.MeshLambertMaterial({ color: 0x2a1d14 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.5 });
     const glassMat = new THREE.MeshBasicMaterial({ map: cafeInteriorTexture(), color: 0xffc27a });
     const slab = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.3, 1.1), wood);
     group.add(slab);
@@ -314,7 +365,7 @@ export class NewYorkWorld extends BaseWorld {
     glass.position.set(-0.05, 0.3, 0);
     glass.rotation.y = -Math.PI / 2;
     group.add(glass);
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.35, 8), new THREE.MeshLambertMaterial({ color: 0xc9a24a }));
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.35, 8), new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 1, roughness: 0.3 }));
     handle.position.set(-0.08, -0.1, -0.4);
     group.add(handle);
     // A soft light spilling out around the door when you look at it.
@@ -335,7 +386,7 @@ export class NewYorkWorld extends BaseWorld {
   #buildSteam() {
     const manhole = new THREE.Mesh(
       new THREE.CircleGeometry(0.4, 20).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ color: 0x1c1c1f })
+      new THREE.MeshStandardMaterial({ color: 0x1c1c1f, metalness: 0.6, roughness: 0.5 })
     );
     manhole.position.set(-1.4, 0.015, -16);
     this.root.add(manhole);
@@ -348,7 +399,7 @@ export class NewYorkWorld extends BaseWorld {
 
   /** Easter egg: a stray light at the corner leads back to The Threshold. */
   #buildStrayLight() {
-    const portal = this.addPortal(
+    this.addPortal(
       new Portal({
         label: 'A stray light',
         color: 0xffe9c4,
@@ -357,11 +408,14 @@ export class NewYorkWorld extends BaseWorld {
         target: { type: 'threshold', seed: 20260101, params: {} },
       })
     );
-    this.app.audio.addHum(portal.object, { frequency: 392, volume: 0.06 });
   }
 
   update(dt, t) {
-    this.snow.userData.update(dt, t, this.app.player.rig.position);
+    const player = this.app.player.rig.position;
+    this.traffic.update(dt, t, player);
+    this.people.update(dt, t, player);
+    if (this.shadows) this.app.graphics.followPlayer(this.moon, this.moonOffset);
+    this.snow.userData.update(dt, t, player);
     this.steam.userData.update(dt, t);
     // Fairy lights twinkle by gently pulsing their brightness.
     this.trees.userData.fairy.material.opacity = 0.75 + Math.sin(t * 2.1) * 0.15;

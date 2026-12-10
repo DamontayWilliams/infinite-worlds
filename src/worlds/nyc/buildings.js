@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { facadeTextures, shopfrontAtlas } from '../common/textures.js';
+import { facadeTextures, shopfrontAtlas, FACADE_LAYOUT } from '../common/textures.js';
+import { facadePBR } from '../../graphics/ProceduralPBR.js';
 import { mergeAll, colorize, place } from '../common/environment.js';
 
 /**
@@ -33,13 +34,14 @@ function buildingBox(width, height, depth, uOffset) {
  * `plots` is a list of { x, z, width (along z), depth (along x), height, style, side, shop }.
  * side = +1 for the right side of the street (front faces -x), -1 for the left.
  */
-export function buildCity(plots, rng) {
+export function buildCity(plots, rng, { envMap = null, shadows = false } = {}) {
   const group = new THREE.Group();
   group.name = 'City';
   const byStyle = { brick: [], stone: [], modern: [] };
   const cornices = [];
   const towers = [];
   const shops = [];
+  const escapes = [];
 
   for (const p of plots) {
     const uOffset = rng.int(0, 7) / 8;
@@ -63,6 +65,11 @@ export function buildCity(plots, rng) {
       }
     }
 
+    // Fire escapes: zig-zag iron stairs on the front of older brick walk-ups.
+    if (p.style === 'brick' && p.height > 11 && p.width > 6 && p.shop !== false && rng.chance(0.65)) {
+      escapes.push(...fireEscape(p, rng));
+    }
+
     // Ground-floor shop front on the street-facing side.
     if (p.shop !== false) {
       const variant = p.shop ?? rng.int(0, 3);
@@ -78,20 +85,44 @@ export function buildCity(plots, rng) {
   for (const style of Object.keys(byStyle)) {
     if (byStyle[style].length === 0) continue;
     const { map, emissiveMap } = facadeTextures(style);
+    // PBR facade: recessed glossy windows (normal + roughness maps) that
+    // reflect the night sky, matte masonry, and lit windows that glow.
+    const pbr = facadePBR(style, FACADE_LAYOUT[style]);
     const mesh = new THREE.Mesh(
       mergeAll(byStyle[style], { color: false }),
-      new THREE.MeshLambertMaterial({ map, emissiveMap, emissive: 0xffffff, emissiveIntensity: 1.1 })
+      new THREE.MeshStandardMaterial({
+        map,
+        emissiveMap,
+        emissive: 0xffffff,
+        emissiveIntensity: 1.15,
+        normalMap: pbr.normalMap,
+        roughnessMap: pbr.roughnessMap,
+        roughness: 1,
+        metalness: 0,
+        envMap,
+        envMapIntensity: 1.4,
+      })
     );
     mesh.name = `Buildings:${style}`;
+    mesh.receiveShadow = shadows;
     group.add(mesh);
   }
-  group.add(new THREE.Mesh(mergeAll(cornices, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
-  if (towers.length) group.add(new THREE.Mesh(mergeAll(towers, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+  const stone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+  const corniceMesh = new THREE.Mesh(mergeAll(cornices, { uv: false }), stone);
+  corniceMesh.castShadow = shadows;
+  group.add(corniceMesh);
+  if (towers.length) group.add(new THREE.Mesh(mergeAll(towers, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })));
+  if (escapes.length) {
+    const iron = new THREE.Mesh(mergeAll(escapes, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.7, roughness: 0.55, envMap }));
+    iron.name = 'FireEscapes';
+    iron.castShadow = shadows;
+    group.add(iron);
+  }
   if (shops.length) {
     const atlas = shopfrontAtlas();
     const shopMesh = new THREE.Mesh(
       mergeAll(shops, { color: false }),
-      new THREE.MeshLambertMaterial({ map: atlas, emissiveMap: atlas, emissive: 0xffffff, emissiveIntensity: 0.85 })
+      new THREE.MeshStandardMaterial({ map: atlas, emissiveMap: atlas, emissive: 0xffffff, emissiveIntensity: 0.85, roughness: 0.25, metalness: 0.1, envMap })
     );
     shopMesh.name = 'Shopfronts';
     group.add(shopMesh);
@@ -101,6 +132,38 @@ export function buildCity(plots, rng) {
     child.updateMatrix();
   }
   return group;
+}
+
+/**
+ * A New York fire escape: a landing on each floor (from the 2nd up), with
+ * railings, and a slanted stair between landings that switches direction
+ * every floor. Built from thin boxes, merged with everything else made of iron.
+ */
+function fireEscape(p, rng) {
+  const parts = [];
+  const iron = 0x1c1f22;
+  const front = p.x - (p.side * p.depth) / 2; // the wall facing the street
+  const out = -p.side; // direction from the wall toward the street
+  const width = Math.min(4.2, p.width - 1.5);
+  const depth = 1.15;
+  const cz = p.z + rng.range(-0.3, 0.3) * (p.width - width);
+  const x = front + out * (depth / 2 + 0.05);
+  const bar = (sx, sy, sz, px, py, pz, rot = [0, 0, 0]) => parts.push(colorize(place(new THREE.BoxGeometry(sx, sy, sz), [px, py, pz], rot), iron));
+  for (let y = 6; y < p.height - 1.5; y += 3) {
+    bar(depth, 0.05, width, x, y, cz); // landing floor (grating)
+    bar(0.04, 0.9, width, x + out * depth / 2, y + 0.45, cz); // front railing (shown as a fine mesh panel)
+    bar(depth, 0.04, 0.04, x, y + 0.9, cz - width / 2); // side top rails
+    bar(depth, 0.04, 0.04, x, y + 0.9, cz + width / 2);
+    for (let k = 0; k <= 8; k++) bar(0.03, 0.9, 0.03, x + out * depth / 2, y + 0.45, cz - width / 2 + (k * width) / 8); // balusters
+    // Stair from this landing down to the one below, alternating direction.
+    if (y > 6) {
+      const flip = ((y / 3) % 2 ? 1 : -1) * (width / 4);
+      const run = Math.hypot(3, width / 2);
+      const angle = Math.atan2(3, width / 2);
+      bar(0.55, 0.05, run, x - out * 0.2, y - 1.5, cz + flip * 0.5, [-angle * Math.sign(flip), 0, 0]);
+    }
+  }
+  return parts;
 }
 
 /**
@@ -128,6 +191,7 @@ export function buildSkyline(rng, { distance = 170, count = 46, spread = 260 } =
     mergeAll(geos, { color: false }),
     new THREE.MeshBasicMaterial({ map: emissiveMap, color: 0x9aa0b8, fog: false })
   );
+  mesh.frustumCulled = true;
   // The emissive map is black where there's wall, so walls read as silhouettes.
   mesh.name = 'Skyline';
   mesh.matrixAutoUpdate = false;
