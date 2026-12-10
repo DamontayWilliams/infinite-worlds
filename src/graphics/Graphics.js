@@ -34,6 +34,7 @@ export const PRESETS = {
     traffic: 8,
     pedestrians: 14,
     birds: 10,
+    rigged: 6,
     envIntensity: 0.8,
   },
   medium: {
@@ -48,6 +49,7 @@ export const PRESETS = {
     traffic: 14,
     pedestrians: 28,
     birds: 20,
+    rigged: 12,
     envIntensity: 1,
   },
   high: {
@@ -62,6 +64,7 @@ export const PRESETS = {
     traffic: 20,
     pedestrians: 42,
     birds: 28,
+    rigged: 20,
     envIntensity: 1,
   },
 };

@@ -28,7 +28,11 @@ export function clearPBRCache() {
 }
 
 function cached(key, make) {
-  if (!cache.has(key)) cache.set(key, make());
+  if (!cache.has(key)) {
+    const set = make();
+    for (const t of Object.values(set)) if (t?.isTexture) t.userData.cached = true;
+    cache.set(key, set);
+  }
   return cache.get(key);
 }
 
