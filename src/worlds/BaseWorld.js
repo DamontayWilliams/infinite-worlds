@@ -200,6 +200,8 @@ export class BaseWorld {
     };
     this.root.traverse((obj) => {
       free(obj.geometry);
+      // Animated characters keep their bone poses in a small texture.
+      if (obj.isSkinnedMesh) free(obj.skeleton);
       const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of materials) {
         if (!m) continue;
