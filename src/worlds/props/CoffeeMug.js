@@ -87,31 +87,46 @@ function cremaTexture() {
  * start again. Call steam.userData.update(dt, t) every frame.
  */
 export function createSteam({ count = 6, height = 0.22, width = 0.03, opacity = 0.22, size = 1, color = 0xfff4e6, rate = 0.25 } = {}) {
+  // All the puffs are ONE "Points" object (one draw call), each point with
+  // its own size and transparency. PointsMaterial can't do per-point size or
+  // fade by itself, so we add two attributes and patch its shader slightly.
   const group = new THREE.Group();
   group.name = 'Steam';
-  const material = new THREE.SpriteMaterial({
-    map: softDotTexture(64),
-    color,
-    transparent: true,
-    opacity,
-    depthWrite: false,
-  });
-  const puffs = [];
-  for (let i = 0; i < count; i++) {
-    const sprite = new THREE.Sprite(material.clone());
-    sprite.userData.phase = i / count;
-    sprite.userData.drift = (Math.random() - 0.5) * 0.02;
-    group.add(sprite);
-    puffs.push(sprite);
-  }
-  group.userData.update = (dt, t) => {
-    for (const s of puffs) {
-      const p = (t * rate + s.userData.phase) % 1; // 0 → 1 over 1/rate seconds
-      s.position.set(Math.sin(t * 0.8 + s.userData.phase * 6) * width * p + s.userData.drift * p, p * height, 0);
-      const puff = (0.03 + p * 0.07) * size;
-      s.scale.set(puff, puff * 1.4, 1);
-      s.material.opacity = opacity * Math.sin(p * Math.PI);
-    }
+  const pos = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const alphas = new Float32Array(count);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+  const material = new THREE.PointsMaterial({ map: softDotTexture(64), color, transparent: true, opacity, depthWrite: false, size: 1 });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'attribute float aSize;\nattribute float aAlpha;\nvarying float vAlpha;\nvoid main() {\n  vAlpha = aAlpha;')
+      .replace('gl_PointSize = size;', 'gl_PointSize = size * aSize;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'varying float vAlpha;\nvoid main() {')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse, opacity * vAlpha );');
   };
+  material.customProgramCacheKey = () => 'steam-points';
+  const points = new THREE.Points(geo, material);
+  points.frustumCulled = false;
+  group.add(points);
+  const phases = Array.from({ length: count }, (_, i) => i / count);
+  const drifts = Array.from({ length: count }, () => (Math.random() - 0.5) * 0.02);
+  group.userData.update = (dt, t) => {
+    for (let i = 0; i < count; i++) {
+      const p = (t * rate + phases[i]) % 1; // 0 → 1 over 1/rate seconds
+      pos[i * 3] = Math.sin(t * 0.8 + phases[i] * 6) * width * p + drifts[i] * p;
+      pos[i * 3 + 1] = p * height;
+      pos[i * 3 + 2] = 0;
+      sizes[i] = (0.03 + p * 0.07) * size * 1.2; // world-size puffs (×1.2 ≈ the old sprites)
+      alphas[i] = Math.sin(p * Math.PI);
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.aSize.needsUpdate = true;
+    geo.attributes.aAlpha.needsUpdate = true;
+  };
+  group.userData.update(0, 0);
   return group;
 }
