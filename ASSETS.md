@@ -10,11 +10,38 @@ Everything this project ships is either **made in code by this project** or come
 | HDRI lighting: `night`, `apartment` (plus `city`, `lobby`, `sunset` available) | Reflections and ambient light in New York and Café Lumen | Poly Haven HDRIs, resized and packaged by pmndrs in the npm package [`@pmndrs/assets`](https://www.npmjs.com/package/@pmndrs/assets) | CC0 1.0 (public domain) |
 | Procedural textures: asphalt, concrete, brick, wood, plaster, facades, signs | All worlds | Generated in code (`src/graphics/ProceduralPBR.js`, `src/worlds/common/textures.js`) | This project |
 | Procedural models: buildings, shop interiors, the apartment, park, cars, people, pigeons, doors, traffic lights, furniture, mug, marshmallows | All worlds | Generated in code (`src/worlds/…`) | This project |
+| **Downtown City MegaKit (Standard)**, by Quaternius: 3 buildings (glass loft, brownstone row, stone bank), doors, AC units, bollards, drains, manholes, planters | Streamed city blocks around Lumen Core (`src/city/`) | https://quaternius.com, downloaded from its itch.io page (`Downtown City MegaKit[Standard].zip`) | CC0 1.0 (licence file in the zip) |
+| **Car Kit 3.1**, by Kenney: 12 vehicles (sedan, sports sedan, SUV, luxury SUV, taxi, van, police, delivery, ambulance, garbage truck, hatchback, truck) | Traffic and parked cars | https://kenney.nl/assets/car-kit | CC0 1.0 (licence file in the zip) |
+| **Ultimate Modular Men / Women**, by Quaternius: 10 rigged characters (casual, hoodie, formal, suit, worker, punk) + their Walk / Run / Idle animations | The nearest pedestrians | https://quaternius.com (packs' "Individual Characters/glTF" folders, via Google Drive) | CC0 1.0 |
 | Sound effects: wind, traffic, steam, fountain, birdsong, wing-flutter, café murmur, clinks | All worlds | Synthesised in code (`src/audio/AudioManager.js`) | This project |
 
-## Status of external models (Phase 3.5)
+## Status of external models (World One, milestone W1-1)
 
-**No external 3D models have been imported or tested yet.** Every car, person, pigeon, piece of furniture and room is still generated in code. The site is ready for real models: drop files in the folders below, list them in `public/assets/manifest.json`, and they replace the procedural stand-ins. Downloading needs a normal web browser and, for some sites, an account, which is why it isn't automatic.
+**Imported and tested (in simulation).** The MegaKit buildings and props, the Kenney cars and the Quaternius characters above were downloaded on 10 Dec 2026, optimized, imported and tested in this project. "Tested" means: in desktop Chrome with a software renderer, and in Meta's IWER headset emulator. **They have not yet been tested on a real Quest headset.**
+
+What each file is now (all in `public/assets/models/`):
+
+| File | Size | Made from | Notes |
+|---|---|---|---|
+| `city/downtown-kit.glb` | 2.9 MB | MegaKit glTF folder (79 MB) | 3 buildings + 7 props; textures resized to 1024 px and saved as WebP; meshes meshopt-compressed |
+| `city/downtown-kit-mid.glb` | 0.5 MB | the same 3 buildings | simplified to ~10% of the triangles, no textures; drawn beyond 40 m |
+| `vehicles/kenney-cars.glb` | 0.2 MB | 12 car GLBs | merged into one file |
+| `characters/*.glb` (10 files) | 0.16–0.2 MB each | the pack's per-character glTFs (~3 MB each) | animations stripped from each character |
+| `characters/anims.glb` | 0.4 MB | one character's animation set | shared by all 10 characters (same skeleton) |
+
+Pipeline (gltf-transform 4): `merge` → `dedup` → `prune` → `resize 1024` → `webp` → `meshopt`. Characters also had their animations moved into `anims.glb`.
+
+**How they're used.**
+
+- **Cars** are stretched to real-world sizes in `src/assets/modelPrep.js`. Kenney's cars are chunky toys; the wheels are kept round.
+- **Characters** have their body parts merged into one skinned mesh, so each person is one draw call. Only the nearest 6 / 12 / 20 people (Low / Medium / High) are real animated characters. Everyone further away, and everyone sitting, is still the procedural figure, because the pack has no sitting animation.
+- **Buildings** are drawn with instancing: every copy of a model shares one draw call per material.
+
+**Not done yet:**
+
+- **KTX2 texture compression.** The textures are WebP for now. WebP is small to download but full size in video memory.
+- **Sitting animations.**
+- **Photoreal cars.**
 
 ## Recommended downloads
 

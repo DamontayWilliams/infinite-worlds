@@ -179,7 +179,12 @@ src/
     Graphics.js             Quality presets, HDRI lighting, shadows, desktop glow (bloom)
     ProceduralPBR.js        Generated PBR textures: asphalt, concrete, brick, wood…
   assets/
-    AssetManager.js         Loads optional GLB models listed in public/assets/manifest.json
+    AssetManager.js         Loads the GLB models listed in public/assets/manifest.json
+    modelPrep.js            Gets imported models ready: real car sizes, one-draw-call characters
+  city/                     World One streaming (see docs/CITY-MASTER-PLAN.md)
+    CityPlan.js             The street grid, districts and repeatable building plots
+    ChunkManager.js         Builds / simplifies / removes 128 m chunks as you move
+    InstancePool.js         Draws many copies of a model cheaply (instancing + culling)
   controls/
     DesktopControls.js      WASD, mouse look, scroll-to-portal, click
     VRControls.js           Controllers, laser pointers, teleport arc, turning
@@ -230,7 +235,8 @@ src/
     VRSupport.js            Checks for VR support, starts/ends VR sessions
     VRToast.js              Short messages that float in front of you in the headset
 public/
-  assets/manifest.json      Optional real 3D models to use (see ASSETS.md)
+  assets/manifest.json      The real 3D models to use (see ASSETS.md)
+  assets/models/            Imported CC0 models: city kit, cars, characters
   audio/music/              Your music tracks (see the README inside)
   styles/
     main.css                All the styling
@@ -326,6 +332,8 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 - [x] Phase 3: Coffee mug portal → miniature world (+ smooth VR movement)
 - [x] Visual upgrade, part 1: New York street + Café Lumen (PBR, HDRI, shadows, traffic, people, presets)
 - [x] Phase 3.5: The Living City: seamless café, hidden mug, shops, apartment, park, signals, smarter crowds, MMO foundations
+- [x] World One, W1-1: chunk streaming, real CC0 buildings, cars and characters (docs/WORLD-ONE-W1-1.md)
+- [ ] World One, W1-2…W1-9: New York grows district by district (docs/CITY-MASTER-PLAN.md)
 - [ ] Phase 4: Marshmallow civilization
 - [ ] Phase 5: Recursive procedural world generation
 - [ ] Phase 6: Visual quality, performance, audio, VR comfort polish
