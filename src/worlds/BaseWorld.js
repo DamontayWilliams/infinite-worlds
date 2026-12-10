@@ -12,6 +12,22 @@ import { SeededRandom } from '../procedural/SeededRandom.js';
  * update() for animation. Everything it creates goes under `this.root`, so
  * dispose() can find and free it all when the world is unloaded.
  */
+/** How high a floor may be above/below your feet and still be "reachable". */
+const STEP = 0.6;
+
+/**
+ * Height of a walk area's floor at (x, z). Flat areas have `y` (default 0);
+ * a ramp (a staircase) has `ramp: { axis, a, b, y0, y1 }`: the floor rises
+ * from y0 at coordinate a to y1 at coordinate b along that axis.
+ */
+export function floorOf(area, x, z) {
+  const r = area.ramp;
+  if (!r) return area.y || 0;
+  const v = r.axis === 'x' ? x : z;
+  const t = Math.min(1, Math.max(0, (v - r.a) / (r.b - r.a)));
+  return r.y0 + (r.y1 - r.y0) * t;
+}
+
 export class BaseWorld {
   /** Shown in the HUD. Subclasses override. */
   static displayName = 'Unnamed World';
@@ -36,6 +52,15 @@ export class BaseWorld {
     this.walkRadius = 30;
     /** Optional rectangle the player must stay inside: { minX, maxX, minZ, maxZ }. */
     this.bounds = null;
+    /**
+     * Optional list of walkable rectangles. You can stand anywhere inside ANY of
+     * them — street, sidewalks, a shop's floor, the narrow strip through its
+     * doorway, a park. Walls are simply the places between rectangles.
+     * Rectangles you can pass between must overlap by more than 2 × radius.
+     */
+    this.walkAreas = [];
+    /** Height of the floor under the player, worked out by constrain(). */
+    this.floorY = 0;
     /**
      * Things you can't walk through. Circles { x, z, r } or boxes
      * { minX, maxX, minZ, maxZ }. Kept deliberately simple: no physics engine.
@@ -70,8 +95,42 @@ export class BaseWorld {
    * Keep a position (the player's feet) inside the walkable area. Called every
    * frame by the movement code. `radius` is how "wide" the player is.
    */
-  constrain(position, radius = 0.3) {
-    if (this.bounds) {
+  constrain(position, radius = 0.3, feetY = position.y) {
+    this.floorY = 0;
+    if (this.walkAreas.length) {
+      // Areas can sit at different heights (a shop floor, a staircase ramp,
+      // an upstairs flat). Only floors within a step of your feet count.
+      let inside = false;
+      let insideFloor = 0;
+      let best = null;
+      let bestD = Infinity;
+      let bestFloor = 0;
+      for (const a of this.walkAreas) {
+        const x0 = a.minX + radius, x1 = a.maxX - radius, z0 = a.minZ + radius, z1 = a.maxZ - radius;
+        const cx = Math.min(Math.max(position.x, x0), x1);
+        const cz = Math.min(Math.max(position.z, z0), z1);
+        const floor = floorOf(a, cx, cz);
+        if (Math.abs(floor - feetY) > STEP) continue;
+        const d = (cx - position.x) ** 2 + (cz - position.z) ** 2;
+        if (d === 0) {
+          // Standing inside: prefer the floor closest to your feet.
+          if (!inside || Math.abs(floor - feetY) < Math.abs(insideFloor - feetY)) insideFloor = floor;
+          inside = true;
+          continue;
+        }
+        if (d < bestD) {
+          bestD = d;
+          best = [cx, cz];
+          bestFloor = floor;
+        }
+      }
+      if (inside) this.floorY = insideFloor;
+      else if (best) {
+        position.x = best[0];
+        position.z = best[1];
+        this.floorY = bestFloor;
+      } else this.floorY = feetY; // nowhere reachable (e.g. mid-teleport): leave as is
+    } else if (this.bounds) {
       const b = this.bounds;
       position.x = Math.min(Math.max(position.x, b.minX + radius), b.maxX - radius);
       position.z = Math.min(Math.max(position.z, b.minZ + radius), b.maxZ - radius);
@@ -83,6 +142,8 @@ export class BaseWorld {
       }
     }
     for (const o of this.obstacles) {
+      // Obstacles on another storey (e.g. furniture upstairs) don't block you.
+      if (o.y !== undefined && Math.abs(o.y - feetY) > 1.2) continue;
       if (o.r !== undefined) {
         // Circle: push the player out along the line from its centre.
         const dx = position.x - o.x;
