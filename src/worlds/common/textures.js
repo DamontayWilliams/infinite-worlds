@@ -301,6 +301,31 @@ export function signTexture(text, { width = 1024, height = 256, bg = '#1f3a33', 
   );
 }
 
+/** A glowing neon "OPEN" sign — hung in the window of every place you can walk into. */
+export function neonOpenTexture() {
+  return cached('neon:open', () =>
+    canvasTexture(256, 112, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 64px Arial, sans-serif';
+      ctx.lineJoin = 'round';
+      // Soft halo, then the bright tube.
+      ctx.shadowColor = '#ff3a5a';
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = '#ff5a78';
+      ctx.lineWidth = 6;
+      ctx.strokeText('OPEN', w / 2, h / 2 + 3);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#ffe0e8';
+      ctx.fillText('OPEN', w / 2, h / 2 + 3);
+      ctx.strokeStyle = '#3ad8ff';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(10, 8, w - 20, h - 16);
+    }, { repeat: false })
+  );
+}
+
 export function awningTexture(a = '#7a2e2e', b = '#efe2c8') {
   return cached(`awning:${a}:${b}`, () =>
     canvasTexture(256, 64, (ctx, w, h) => {
