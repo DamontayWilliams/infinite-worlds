@@ -43,6 +43,16 @@ export class SeededRandom {
     return this.next() < probability;
   }
 
+  /** A shuffled copy of an array (Fisher–Yates), same order for the same seed. */
+  shuffle(array) {
+    const out = array.slice();
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(this.next() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  }
+
   /** A new independent generator derived from this one plus a label. */
   fork(label = '') {
     return new SeededRandom(deriveSeed(this.seed, label));
