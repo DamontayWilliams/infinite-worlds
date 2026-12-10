@@ -1,0 +1,383 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { BaseWorld } from '../BaseWorld.js';
+import { Portal } from '../../interaction/Portal.js';
+import { mergeAll, colorize, place, softDotTexture } from '../common/environment.js';
+import {
+  woodTexture,
+  brickTexture,
+  plasterTexture,
+  chalkboardTexture,
+  nightWindowTexture,
+  paintingTexture,
+} from '../common/textures.js';
+import { createCoffeeMug, createSteam } from '../props/CoffeeMug.js';
+
+/**
+ * Café Lumen — the inside of the coffee shop.
+ *
+ * A warm, low-lit room: brick behind the counter, wooden floor, pendant
+ * lamps, rain-blurred city lights in the windows. By the side window there's
+ * one table with a single steaming mug. In Phase 3 that mug becomes the door
+ * to the next, much smaller world.
+ *
+ * Room: x from -6 to 6, z from -4.5 (counter wall) to 4.5 (street door), 4.2 m tall.
+ */
+const W = 12;
+const D = 9;
+const H = 4.2;
+
+export const MUG_TABLE = { x: -4.4, z: 1.2 };
+
+export class CoffeeShopWorld extends BaseWorld {
+  static displayName = 'Café Lumen';
+  static fadeColor = 0x1a120e;
+
+  async build() {
+    this.atmosphere = { background: 0x1a120e, fogColor: 0x2a1c14, fogNear: 7, fogFar: 32 };
+    this.spawn = { position: new THREE.Vector3(0, 0, 3.3), yaw: 0 };
+    this.bounds = { minX: -W / 2 + 0.2, maxX: W / 2 - 0.2, minZ: -D / 2 + 0.2, maxZ: D / 2 - 0.2 };
+
+    this.#buildRoom();
+    this.#buildCounter();
+    this.#buildFurniture();
+    this.#buildLights();
+    this.#buildDecor();
+    this.#buildMug();
+    this.#buildExit();
+
+    this.app.audio.setAmbience({ root: 130.8, airiness: 0.25, volume: 0.035 });
+  }
+
+  // ---------------------------------------------------------------- room
+
+  #buildRoom() {
+    const floorTex = woodTexture('warm');
+    floorTex.repeat.set(W / 4, D / 4);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: floorTex }));
+    this.root.add(this.addTeleportSurface(floor));
+
+    const ceilTex = woodTexture('dark').clone();
+    ceilTex.needsUpdate = true;
+    ceilTex.repeat.set(W / 4, D / 4);
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ map: ceilTex }));
+    ceiling.position.y = H;
+    this.root.add(ceiling);
+
+    const brick = brickTexture();
+    brick.repeat.set(W / 2.5, H / 2.5);
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshLambertMaterial({ map: brick }));
+    back.position.set(0, H / 2, -D / 2);
+    this.root.add(back);
+
+    // Plaster walls with openings for windows and the door, built from blocks.
+    const plaster = new THREE.MeshLambertMaterial({ map: plasterTexture('#d9c3a2') });
+    const wallPieces = [];
+    const wall = (x, y, z, sx, sy, sz) => wallPieces.push(place(new THREE.BoxGeometry(sx, sy, sz), [x, y, z]));
+    // Left wall (x = -6) with one wide window, z from -0.4 to 2.8, y from 1.0 to 3.0
+    wall(-W / 2, H / 2, -2.45, 0.2, H, 4.1);
+    wall(-W / 2, H / 2, 3.65, 0.2, H, 1.7);
+    wall(-W / 2, 0.5, 1.2, 0.2, 1.0, 3.2);
+    wall(-W / 2, 3.6, 1.2, 0.2, 1.2, 3.2);
+    // Right wall (x = +6), solid.
+    wall(W / 2, H / 2, 0, 0.2, H, D);
+    // Front wall (z = +4.5): door in the middle (1.4 wide, 2.5 tall), windows either side.
+    wall(-5.2, H / 2, D / 2, 1.6, H, 0.2);
+    wall(5.2, H / 2, D / 2, 1.6, H, 0.2);
+    wall(-1.8, H / 2, D / 2, 2.2, H, 0.2);
+    wall(1.8, H / 2, D / 2, 2.2, H, 0.2);
+    wall(0, 3.35, D / 2, 1.4, 1.7, 0.2);
+    for (const cx of [-3.6, 3.6]) {
+      wall(cx, 0.5, D / 2, 1.6, 1.0, 0.2);
+      wall(cx, 3.6, D / 2, 1.6, 1.2, 0.2);
+    }
+    const walls = new THREE.Mesh(mergeAll(wallPieces, { color: false }), plaster);
+    this.root.add(walls);
+    this.occluders.push(walls, back);
+
+    // The view outside: glowing night-street windows.
+    const outside = new THREE.MeshBasicMaterial({ map: nightWindowTexture() });
+    const side = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.0), outside);
+    side.position.set(-W / 2 - 0.05, 2.0, 1.2);
+    side.rotation.y = Math.PI / 2;
+    this.root.add(side);
+    for (const cx of [-3.6, 3.6]) {
+      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.0), outside);
+      win.position.set(cx, 2.0, D / 2 + 0.05);
+      win.rotation.y = Math.PI;
+      this.root.add(win);
+    }
+
+    // Wooden wainscot along the lower walls, ceiling beams, window sills.
+    const trim = [];
+    const wood = 0x4a2e1e;
+    trim.push(colorize(place(new THREE.BoxGeometry(0.06, 1.0, 4.0), [W / 2 - 0.13, 0.5, -2.3]), wood));
+    trim.push(colorize(place(new THREE.BoxGeometry(0.06, 1.0, 3.6), [W / 2 - 0.13, 0.5, 2.5]), wood));
+    trim.push(colorize(place(new THREE.BoxGeometry(0.06, 1.0, 4.0), [-W / 2 + 0.13, 0.5, -2.45]), wood));
+    trim.push(colorize(place(new THREE.BoxGeometry(0.35, 0.06, 3.3), [-W / 2 + 0.2, 1.02, 1.2]), 0x5a3a26));
+    for (let x = -4.5; x <= 4.5; x += 3) trim.push(colorize(place(new THREE.BoxGeometry(0.25, 0.3, D), [x, H - 0.15, 0]), 0x2e1e14));
+    this.root.add(new THREE.Mesh(mergeAll(trim, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+
+    // A warm rug under the tables.
+    const rug = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.5, 3.6).rotateX(-Math.PI / 2),
+      new THREE.MeshLambertMaterial({ color: 0x6b2e22 })
+    );
+    rug.position.set(2.4, 0.005, 1.0);
+    this.root.add(rug);
+  }
+
+  #buildCounter() {
+    const parts = [];
+    // Counter body and top
+    parts.push(colorize(place(new THREE.BoxGeometry(6.6, 1.0, 1.0), [-0.9, 0.5, -3.5]), 0x3b2418));
+    parts.push(colorize(place(new THREE.BoxGeometry(6.8, 0.07, 1.15), [-0.9, 1.035, -3.5]), 0x7a5236));
+    for (let x = -4.0; x <= 2.2; x += 0.5) parts.push(colorize(place(new THREE.BoxGeometry(0.04, 0.85, 0.02), [x, 0.48, -2.99]), 0x2a180f)); // panel grooves
+    // Shelves on the brick wall
+    for (const y of [1.95, 2.5]) parts.push(colorize(place(new THREE.BoxGeometry(4.6, 0.05, 0.3), [-1.9, y, -4.33]), 0x5a3a26));
+    // Jars and cups on the shelves
+    const r = this.rng.fork('shelves');
+    for (const y of [1.975, 2.525]) {
+      for (let x = -4.0; x < 0.3; x += r.range(0.18, 0.32)) {
+        const h = r.range(0.12, 0.26);
+        const col = r.pick([0xf0e6d8, 0x8a5a34, 0x3b5a4a, 0xc9a24a, 0x6a3a2a]);
+        parts.push(colorize(place(new THREE.CylinderGeometry(0.055, 0.055, h, 10), [x, y + h / 2, -4.33]), col));
+      }
+    }
+    // Espresso machine (with a little chrome), grinder, cups stacked on top
+    parts.push(colorize(place(new THREE.BoxGeometry(0.8, 0.5, 0.55), [-1.6, 1.32, -3.6]), 0xb8b2a8));
+    parts.push(colorize(place(new THREE.BoxGeometry(0.82, 0.08, 0.57), [-1.6, 1.6, -3.6]), 0x8a1e1e));
+    for (const dx of [-0.18, 0.18]) {
+      parts.push(colorize(place(new THREE.CylinderGeometry(0.05, 0.06, 0.1, 10), [-1.6 + dx, 1.12, -3.3]), 0x333333));
+      parts.push(colorize(place(new THREE.CylinderGeometry(0.035, 0.03, 0.06, 10), [-1.6 + dx, 1.1, -3.2]), 0xf0e6d8));
+    }
+    for (let k = 0; k < 4; k++) parts.push(colorize(place(new THREE.CylinderGeometry(0.04, 0.035, 0.06, 10), [-1.85 + k * 0.17, 1.67, -3.6]), 0xf0e6d8));
+    parts.push(colorize(place(new THREE.CylinderGeometry(0.1, 0.12, 0.35, 12), [-0.8, 1.24, -3.6]), 0x2a2a2a));
+    parts.push(colorize(place(new THREE.ConeGeometry(0.13, 0.25, 12), [-0.8, 1.53, -3.6], [Math.PI, 0, 0]), 0x5a3a20));
+    // Register
+    parts.push(colorize(place(new THREE.BoxGeometry(0.4, 0.25, 0.35), [-3.4, 1.2, -3.3], [-0.3, 0.2, 0]), 0x2b2a33));
+    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+
+    // Pastry case: glass box with croissants and (foreshadowing!) marshmallows.
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.6, 0.5, 0.6),
+      new THREE.MeshLambertMaterial({ color: 0xcfe6ee, transparent: true, opacity: 0.18, depthWrite: false })
+    );
+    glass.position.set(1.3, 1.32, -3.5);
+    this.root.add(glass);
+    const treats = [];
+    for (let i = 0; i < 4; i++) treats.push(colorize(place(new THREE.TorusGeometry(0.07, 0.035, 8, 16, Math.PI * 1.2), [0.75 + i * 0.18, 1.12, -3.4], [Math.PI / 2, 0, 0.4]), 0xc98a3e));
+    for (let i = 0; i < 7; i++) {
+      treats.push(colorize(place(new RoundedBoxGeometry(0.08, 0.08, 0.08, 2, 0.025), [1.45 + (i % 4) * 0.12, 1.11 + Math.floor(i / 4) * 0.09, -3.55 + (i % 2) * 0.1], [0, i, 0]), 0xfbf6ef));
+    }
+    this.root.add(new THREE.Mesh(mergeAll(treats, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+
+    // Chalkboard menu
+    const menu = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 1.8),
+      new THREE.MeshLambertMaterial({
+        map: chalkboardTexture('Café Lumen', [
+          ['Espresso', '3.00'],
+          ['Cappuccino', '4.25'],
+          ['Honey Latte', '4.75'],
+          ['Marshmallow Cocoa', '4.50'],
+          ['Something Smaller', '?'],
+        ]),
+      })
+    );
+    menu.position.set(2.0, 2.65, -D / 2 + 0.03);
+    this.root.add(menu);
+
+    // A little radio on the shelf plays soft chords (spatial audio).
+    this.radio = new THREE.Object3D();
+    this.radio.position.set(-0.3, 2.6, -4.3);
+    this.root.add(this.radio);
+    this.app.audio.addChord(this.radio, { frequencies: [146.83, 185, 220, 277.18], volume: 0.3, refDistance: 3 });
+    const machine = new THREE.Object3D();
+    machine.position.set(-1.6, 1.3, -3.5);
+    this.root.add(machine);
+    this.app.audio.addNoise(machine, { frequency: 2400, q: 1.5, volume: 0.04, refDistance: 1 });
+
+    this.obstacles.push({ minX: -4.4, maxX: 2.6, minZ: -D / 2, maxZ: -2.85 });
+  }
+
+  /** Round café tables with two chairs each. */
+  #buildFurniture() {
+    const parts = [];
+    const tables = [
+      { x: 1.0, z: 0.6, a: 0.3 },
+      { x: 3.7, z: -0.7, a: 1.2 },
+      { x: 3.5, z: 2.6, a: -0.4 },
+      { x: MUG_TABLE.x, z: MUG_TABLE.z, a: Math.PI / 2 },
+    ];
+    for (const t of tables) {
+      parts.push(colorize(place(new THREE.CylinderGeometry(0.48, 0.48, 0.04, 28), [t.x, 0.74, t.z]), 0x6a4630));
+      parts.push(colorize(place(new THREE.CylinderGeometry(0.035, 0.035, 0.7, 8), [t.x, 0.37, t.z]), 0x1f1a16));
+      parts.push(colorize(place(new THREE.CylinderGeometry(0.22, 0.25, 0.03, 16), [t.x, 0.015, t.z]), 0x1f1a16));
+      for (const side of [-1, 1]) {
+        const cx = t.x + Math.cos(t.a) * 0.72 * side;
+        const cz = t.z + Math.sin(t.a) * 0.72 * side;
+        const face = Math.atan2(t.x - cx, t.z - cz); // chair faces the table
+        const chair = [
+          colorize(new THREE.BoxGeometry(0.42, 0.04, 0.42).translate(0, 0.46, 0), 0x5a3a26),
+          colorize(new THREE.BoxGeometry(0.42, 0.42, 0.04).translate(0, 0.7, -0.2), 0x5a3a26),
+        ];
+        for (const [lx, lz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) {
+          chair.push(colorize(new THREE.CylinderGeometry(0.018, 0.018, 0.46, 6).translate(lx, 0.23, lz), 0x2a1d14));
+        }
+        for (const g of chair) place(g, [cx, 0, cz], [0, face, 0]);
+        parts.push(...chair);
+      }
+      // a cup and saucer on the ordinary tables
+      if (t.x !== MUG_TABLE.x) {
+        parts.push(colorize(place(new THREE.CylinderGeometry(0.06, 0.06, 0.01, 16), [t.x + 0.12, 0.765, t.z]), 0xf0e6d8));
+        parts.push(colorize(place(new THREE.CylinderGeometry(0.035, 0.03, 0.06, 12), [t.x + 0.12, 0.8, t.z]), 0xf0e6d8));
+      }
+      this.obstacles.push({ x: t.x, z: t.z, r: 0.6 });
+    }
+    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+  }
+
+  #buildLights() {
+    this.root.add(new THREE.HemisphereLight(0xffe2c4, 0x3a2418, 0.9));
+
+    // Pendant lamps: cord, brass shade, glowing bulb. One merged mesh each.
+    const lamps = [
+      [MUG_TABLE.x, MUG_TABLE.z],
+      [1.0, 0.6],
+      [3.7, -0.7],
+      [3.5, 2.6],
+      [-2.6, -3.4],
+      [0.4, -3.4],
+    ];
+    const cords = [];
+    const shades = [];
+    const bulbs = [];
+    const glow = [];
+    for (const [x, z] of lamps) {
+      const drop = 1.9;
+      cords.push(place(new THREE.CylinderGeometry(0.006, 0.006, drop, 4), [x, H - drop / 2, z]));
+      shades.push(place(new THREE.ConeGeometry(0.2, 0.2, 16, 1, true), [x, H - drop - 0.05, z]));
+      bulbs.push(place(new THREE.SphereGeometry(0.055, 10, 8), [x, H - drop - 0.14, z]));
+      glow.push(x, H - drop - 0.16, z);
+    }
+    this.root.add(new THREE.Mesh(mergeAll(cords, { uv: false, color: false }), new THREE.MeshBasicMaterial({ color: 0x111111 })));
+    this.root.add(new THREE.Mesh(mergeAll(shades, { uv: false, color: false }), new THREE.MeshLambertMaterial({ color: 0xa8823e, side: THREE.DoubleSide })));
+    this.root.add(new THREE.Mesh(mergeAll(bulbs, { uv: false, color: false }), new THREE.MeshBasicMaterial({ color: 0xfff0d0 })));
+    const glowGeo = new THREE.BufferGeometry();
+    glowGeo.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3));
+    this.root.add(
+      new THREE.Points(
+        glowGeo,
+        new THREE.PointsMaterial({ size: 1.1, map: softDotTexture(64), color: 0xffc98a, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending })
+      )
+    );
+
+    // Two real lights: one over the mug's table (the focal point), one over the counter.
+    const focus = new THREE.PointLight(0xffc27a, 5, 6, 1.4);
+    focus.position.set(MUG_TABLE.x, H - 2.2, MUG_TABLE.z);
+    this.root.add(focus);
+    const counter = new THREE.PointLight(0xffb870, 7, 9, 1.4);
+    counter.position.set(-1, H - 1.3, -2.6);
+    this.root.add(counter);
+  }
+
+  #buildDecor() {
+    // Bookshelf on the right wall.
+    const r = this.rng.fork('books');
+    const parts = [];
+    const sx = W / 2 - 0.3;
+    parts.push(colorize(place(new THREE.BoxGeometry(0.4, 2.4, 1.8), [sx, 1.2, -2.6]), 0x3b2418));
+    for (let row = 0; row < 4; row++) {
+      const y = 0.25 + row * 0.55;
+      parts.push(colorize(place(new THREE.BoxGeometry(0.42, 0.04, 1.7), [sx - 0.02, y, -2.6]), 0x5a3a26));
+      for (let z = -3.4; z < -1.8; z += r.range(0.05, 0.09)) {
+        const h = r.range(0.3, 0.45);
+        parts.push(colorize(place(new THREE.BoxGeometry(0.28, h, 0.045), [sx - 0.05, y + 0.02 + h / 2, z], [r.range(-0.05, 0.05), 0, 0]), new THREE.Color().setHSL(r.range(0, 0.15), r.range(0.3, 0.6), r.range(0.2, 0.45))));
+      }
+    }
+    // Potted plants in the corners.
+    for (const [px, pz] of [[5.4, 3.9], [-5.4, 3.9], [-5.4, -2.4], [5.4, -0.9]]) {
+      parts.push(colorize(place(new THREE.CylinderGeometry(0.25, 0.2, 0.45, 12), [px, 0.225, pz]), 0x8a4a30));
+      for (let k = 0; k < 4; k++) {
+        parts.push(colorize(place(new THREE.IcosahedronGeometry(r.range(0.22, 0.34), 1), [px + r.range(-0.15, 0.15), 0.65 + k * 0.22, pz + r.range(-0.15, 0.15)]), new THREE.Color().setHSL(0.28 + r.range(-0.03, 0.03), 0.35, r.range(0.18, 0.28))));
+      }
+      this.obstacles.push({ x: px, z: pz, r: 0.35 });
+    }
+    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })));
+    this.obstacles.push({ minX: sx - 0.25, maxX: W / 2, minZ: -3.5, maxZ: -1.7 });
+
+    // Three small paintings — "every picture hides a world".
+    [0.4, 1.6, 2.8].forEach((z, i) => {
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.74), new THREE.MeshLambertMaterial({ color: 0x8a6a3a }));
+      frame.position.set(W / 2 - 0.12, 2.3 + (i % 2) * 0.15, z);
+      const art = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.78), new THREE.MeshLambertMaterial({ map: paintingTexture(i + 3) }));
+      art.position.set(W / 2 - 0.16, frame.position.y, z);
+      art.rotation.y = -Math.PI / 2;
+      this.root.add(frame, art);
+    });
+  }
+
+  /** The table by the window, with the mug that matters. */
+  #buildMug() {
+    const tableTop = 0.76;
+    this.mug = createCoffeeMug();
+    this.mug.position.set(MUG_TABLE.x + 0.05, tableTop, MUG_TABLE.z - 0.08);
+    this.mug.rotation.y = 0.6;
+    this.root.add(this.mug);
+
+    this.steam = createSteam({ count: 7, height: 0.32, width: 0.035, opacity: 0.25 });
+    this.steam.position.set(this.mug.position.x, tableTop + 0.09, this.mug.position.z);
+    this.root.add(this.steam);
+
+    // A faint halo under the mug, as if it were lit from within. Curious...
+    this.halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: softDotTexture(64), color: 0xffd6a0, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    this.halo.scale.setScalar(0.45);
+    this.halo.position.set(this.mug.position.x, tableTop + 0.05, this.mug.position.z);
+    this.root.add(this.halo);
+
+    // A closed book and a candle keep the mug company.
+    const extras = [
+      colorize(place(new THREE.BoxGeometry(0.16, 0.03, 0.22), [MUG_TABLE.x - 0.2, tableTop + 0.015, MUG_TABLE.z + 0.15], [0, 0.4, 0]), 0x3b5a4a),
+      colorize(place(new THREE.CylinderGeometry(0.03, 0.03, 0.08, 12), [MUG_TABLE.x + 0.22, tableTop + 0.04, MUG_TABLE.z + 0.2]), 0xf3e9dc),
+    ];
+    this.root.add(new THREE.Mesh(mergeAll(extras, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    this.flame = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd080 }));
+    this.flame.scale.set(1, 1.8, 1);
+    this.flame.position.set(MUG_TABLE.x + 0.22, tableTop + 0.1, MUG_TABLE.z + 0.2);
+    this.root.add(this.flame);
+  }
+
+  /** The street door, from the inside. Leads back out to New York. */
+  #buildExit() {
+    const group = new THREE.Group();
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 0.08), new THREE.MeshLambertMaterial({ color: 0x2a1d14 }));
+    group.add(slab);
+    const glassMat = new THREE.MeshBasicMaterial({ map: nightWindowTexture(), color: 0xc8d0ff });
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 1.3), glassMat);
+    glass.position.set(0, 0.3, -0.05);
+    glass.rotation.y = Math.PI;
+    group.add(glass);
+    this.addPortal(
+      new Portal({
+        label: 'Back to the street',
+        hint: 'step outside',
+        position: new THREE.Vector3(0, 1.15, D / 2 - 0.12),
+        visual: group,
+        hitSize: [1.4, 2.3, 0.6],
+        enterDistance: 1.5,
+        exit: true,
+        onHover: (amount) => glassMat.color.setRGB(0.78 + amount * 0.22, 0.82 + amount * 0.18, 1),
+        target: { type: 'nyc', seed: 1, params: {} },
+      })
+    );
+  }
+
+  update(dt, t) {
+    this.steam.userData.update(dt, t);
+    this.halo.material.opacity = 0.14 + Math.sin(t * 1.1) * 0.05;
+    this.flame.scale.y = 1.8 + Math.sin(t * 11) * 0.15 + Math.sin(t * 7.3) * 0.1;
+  }
+}
