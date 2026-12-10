@@ -1,0 +1,5 @@
+{
+  "_readme": "List optional GLB models here (paths are relative to public/assets/). Empty lists = procedural stand-ins are used. See ASSETS.md.",
+  "vehicles": [],
+  "characters": []
+}
