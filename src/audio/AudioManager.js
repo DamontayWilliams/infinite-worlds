@@ -263,6 +263,75 @@ export class AudioManager {
     });
   }
 
+  /**
+   * Birdsong: little chirps (quick sine-wave sweeps, 2–4 notes) at random
+   * intervals. Returns a handle whose flutter() plays a burst of wing-beats
+   * (filtered noise) from the same spot — for pigeons taking off.
+   */
+  addChirps(object, { volume = 0.12, every = [2, 7] } = {}) {
+    const handle = { flutter: () => {} };
+    this.#whenStarted(() => {
+      if (!object.parent) return;
+      const sound = new THREE.PositionalAudio(this.listener);
+      const out = this.ctx.createGain();
+      sound.setNodeSource(out);
+      sound.setRefDistance(3);
+      sound.setRolloffFactor(1.4);
+      sound.setVolume(volume);
+      object.add(sound);
+      let timer = null;
+      const chirp = () => {
+        if (!sound.parent) return;
+        const t0 = this.ctx.currentTime;
+        const notes = 2 + Math.floor(Math.random() * 3);
+        const base = 2600 + Math.random() * 1600;
+        for (let k = 0; k < notes; k++) {
+          const t = t0 + k * (0.09 + Math.random() * 0.05);
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(base * (1 + Math.random() * 0.2), t);
+          osc.frequency.exponentialRampToValueAtTime(base * (Math.random() < 0.5 ? 0.7 : 1.35), t + 0.07);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+          osc.connect(g).connect(out);
+          osc.start(t);
+          osc.stop(t + 0.1);
+        }
+        const i = this.timers.indexOf(timer);
+        if (i >= 0) this.timers.splice(i, 1);
+        timer = setTimeout(chirp, (every[0] + Math.random() * (every[1] - every[0])) * 1000);
+        this.timers.push(timer);
+      };
+      timer = setTimeout(chirp, Math.random() * every[1] * 1000);
+      this.timers.push(timer);
+      handle.flutter = () => {
+        if (!sound.parent) return;
+        const t = this.ctx.currentTime;
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = 700;
+        filter.Q.value = 0.9;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        // wing-beats: a quick tremolo that fades out over ~0.9 s
+        for (let k = 0; k < 9; k++) {
+          g.gain.linearRampToValueAtTime(0.9 * (1 - k / 9), t + k * 0.1 + 0.03);
+          g.gain.linearRampToValueAtTime(0.05, t + k * 0.1 + 0.08);
+        }
+        g.gain.linearRampToValueAtTime(0.0001, t + 1.0);
+        src.connect(filter).connect(g).connect(out);
+        src.start(t, Math.random());
+        src.stop(t + 1.05);
+      };
+      this.worldSounds.push({ sound, nodes: [] });
+    });
+    return handle;
+  }
+
   /** A soft "whoosh" when travelling between worlds. */
   playWhoosh() {
     if (!this.started) return;
