@@ -1,0 +1,20 @@
+{
+  "name": "infinite-worlds",
+  "private": true,
+  "version": "0.1.0",
+  "description": "An explorable, infinitely nested 3D website for desktop browsers and Meta Quest (WebXR).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:quest": "vite --mode quest",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "vite": "^8.4.2"
+  }
+}
