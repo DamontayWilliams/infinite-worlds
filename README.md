@@ -6,6 +6,10 @@ An explorable 3D website inspired by infinite-zoom art: every small thing holds 
 
 **Dive into the mug.** The café swells to an enormous size around you as you shrink into the coffee, and you arrive in **Coffee World**: an ocean of coffee inside the mug's ceramic walls, with the café lamp blazing overhead like a sun through the opening. Giant marshmallows float everywhere. The nearest ones are islands, linked by bridges of biscotti, that you can walk across. On the biggest island stands a small marshmallow cottage with a lit door and a smoking chimney (Phase 4). To leave, touch the rising bubble or press B, and you grow back up into the café.
 
+**Visual upgrade, part 1 (street + café):** physically based materials (wet asphalt with puddles, concrete slabs, recessed glossy windows, brick, varnished wood), night-sky HDRI reflections, moonlight shadows, cast-iron streetlights, fire escapes, moving traffic that stops for you, people walking the sidewalks, city and café sounds, glow on lights (desktop), and Low / Medium / High graphics settings. Real 3D models (cars, people) can be dropped in later; see **[ASSETS.md](ASSETS.md)**.
+
+There is no music for now; add your own tracks in `public/audio/music/` (see the README there).
+
 The Phase 1 engine is still underneath, along with its procedural test worlds. Look for *a stray light* hovering at the street corner.
 
 **Try it live:** https://damontaywilliams.github.io/infinite-worlds/ (works on a Meta Quest too: open it in the Quest Browser and press **Enter VR**)
@@ -44,13 +48,15 @@ To stop the server, click in the terminal and press **Ctrl + C**.
 |---|---|
 | Click the page | Capture the mouse (look around) |
 | Mouse | Look |
-| W A S D / arrow keys | Walk (hold Shift to walk faster) |
+| W A S D / arrow keys | Walk |
+| Double-tap W, or hold Shift | Run |
 | Scroll up while looking at a door or orb | Lock on and glide into it |
 | Scroll down | Cancel the glide / drift backwards |
 | Click while looking at a door or orb | Step straight in |
 | B or Backspace | Go back to the previous world |
 | H | Return to the first world |
 | M | Sound on/off |
+| ⚙ button | Settings: graphics quality, VR comfort, volume |
 | Esc | Release the mouse (pause) |
 
 ## 3. Run it on your Meta Quest
@@ -86,6 +92,9 @@ Then open `http://localhost:5173` in the Quest browser. The `adb reverse` comman
 | Input | Action |
 |---|---|
 | Left stick | Walk smoothly in the direction you're looking |
+| Left stick up twice, quickly | Run (until you let go of the stick) |
+| Click the left stick | Comfort vignette (narrowed vision while moving) on/off; **off by default** |
+| Click the right stick | Graphics quality: Low → Medium → High |
 | Point + trigger at a door, mug or bubble | Go through it |
 | Hold trigger at the floor | Show the teleport arc; release to jump |
 | Right stick forward (hold) | Teleport arc; release to jump |
@@ -93,7 +102,7 @@ Then open `http://localhost:5173` in the Quest browser. The `adb reverse` comman
 | X button | Switch smooth walking off/on (teleport-only mode) |
 | B or Y button | Go back to the previous world |
 
-You can glide with the stick and teleport whenever you like; both work at once. While you glide, the edges of your view softly dim (a "comfort vignette"). It reduces motion sickness and disappears the moment you stop. Turning uses snaps rather than smooth rotation, because smooth turning is the biggest single cause of VR discomfort.
+You can glide with the stick and teleport whenever you like; both work at once. If you'd like, switch on the **comfort vignette**, which softly dims the edges of your view only while you're moving. Some people find it reduces motion sickness; others prefer an unrestricted view, so it's off by default. Turning uses snaps rather than smooth rotation, because smooth turning is the biggest single cause of VR discomfort. Your settings are remembered on each device.
 
 ## 4. Build for publishing
 
@@ -146,7 +155,13 @@ src/
     Player.js               The camera "rig" (body + head), teleport, snap turn
     WorldManager.js         Loads / unloads worlds, keeps the travel history
     TransitionManager.js    Fades, plus the animation helpers for the shrinking zoom
-    ComfortVignette.js      Dims the edges of your view while you glide in VR
+    ComfortVignette.js      Optional: dims the edges of your view while you glide in VR
+    Settings.js             Saved preferences (graphics, comfort, volume)
+  graphics/
+    Graphics.js             Quality presets, HDRI lighting, shadows, desktop glow (bloom)
+    ProceduralPBR.js        Generated PBR textures: asphalt, concrete, brick, wood…
+  assets/
+    AssetManager.js         Loads optional GLB models listed in public/assets/manifest.json
   controls/
     DesktopControls.js      WASD, mouse look, scroll-to-portal, click
     VRControls.js           Controllers, laser pointers, teleport arc, turning
@@ -161,8 +176,10 @@ src/
     BaseWorld.js            The template every world follows (incl. walls/collisions)
     nyc/
       NewYorkWorld.js       The street: layout, lights, café front, snow
-      buildings.js          City blocks + distant skyline (merged meshes)
-      streetProps.js        Streetlights, trees, cars, benches, snow
+      buildings.js          City blocks, fire escapes, distant skyline (merged meshes)
+      streetProps.js        Streetlights, trees, benches, snow
+      vehicles.js           Parked cars + moving traffic (instanced, or GLB models)
+      pedestrians.js        Walking/standing people (instanced, or rigged GLB models)
     coffeeshop/
       CoffeeShopWorld.js    Café Lumen's interior; the mug is a portal
     coffee/
@@ -179,6 +196,10 @@ src/
   ui/
     UI.js                   Title card, HUD, buttons
     VRSupport.js            Checks for VR support, starts/ends VR sessions
+    VRToast.js              Short messages that float in front of you in the headset
+public/
+  assets/manifest.json      Optional real 3D models to use (see ASSETS.md)
+  audio/music/              Your music tracks (see the README inside)
   styles/
     main.css                All the styling
 ```
@@ -226,7 +247,17 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 
 **How do walls work without a physics engine?** Each world lists simple shapes you can't walk into: a rectangle for the room, circles for tables and lamp posts, boxes for the counter and cars. Every frame the player is pushed back out of any shape they've stepped into (`BaseWorld.constrain`). That's all a calm, walking-pace experience needs, and it costs almost nothing.
 
-**Why no shadows?** Real-time shadows are one of the most expensive effects on a mobile GPU like the Quest's. Warm lighting, fog and colour gradients give mood at a fraction of the cost.
+**What are PBR materials?** "Physically based rendering" describes each surface with several images instead of one: its plain colour, a *normal map* (tiny bumps and grooves), and a *roughness map* (shiny or matte, pixel by pixel). The lighting then behaves the way real light does. That's why the puddles on the street mirror the lamps while the dry asphalt around them stays dull, and why the windows look set back into the walls. The images are generated in code (`ProceduralPBR.js`), so there's nothing to download and no licence to worry about.
+
+**What's an HDRI?** It's a 360° photo of a real place that stores real brightness values. Three.js turns it into lighting and reflections, so car paint, glass and wet surfaces reflect a believable night sky.
+
+**Shadows, carefully.** Shadows are one of the most expensive effects on a headset. So only the moon casts them, only inside a box about 50 m wide that follows you around, and only on Medium and High quality. Low turns them off.
+
+**Glow (bloom) is desktop-only.** Bloom makes lamps and windows bleed light softly, like a camera lens does. It needs several extra full-screen passes, which a headset can't afford at 72–90 frames per second for two eyes, so it's switched off automatically in VR.
+
+**Graphics presets.** Low, Medium and High change resolution, shadow quality, glow, and how many cars and people there are. Auto picks High on a computer and Medium on a headset. If the Quest ever stutters, click the right stick to drop to Low.
+
+**How do 20 moving cars and 20 walking people stay fast?** Instancing again: every car body is one shared mesh, every wheel another, every coat another, and each frame we only update a list of positions. The whole crowd and all the traffic take about a dozen draw calls.
 
 **Why synthesised audio?** It keeps the project free of downloads, and browsers only allow sound after a click, which is why nothing plays until you press **Begin** or **Enter VR**.
 
@@ -259,6 +290,7 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 - [x] Phase 1: Three.js engine, desktop navigation, WebXR, portals, world manager, history
 - [x] Phase 2: New York street + coffee shop
 - [x] Phase 3: Coffee mug portal → miniature world (+ smooth VR movement)
+- [x] Visual upgrade, part 1: New York street + Café Lumen (PBR, HDRI, shadows, traffic, people, presets)
 - [ ] Phase 4: Marshmallow civilization
 - [ ] Phase 5: Recursive procedural world generation
 - [ ] Phase 6: Visual quality, performance, audio, VR comfort polish
