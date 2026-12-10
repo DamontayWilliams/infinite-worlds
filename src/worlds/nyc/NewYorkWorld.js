@@ -17,6 +17,9 @@ import { Door, roomTransform } from '../common/Door.js';
 import { CoffeeShopWorld } from '../coffeeshop/CoffeeShopWorld.js';
 import { asphaltPBR, concretePBR, applyPBR } from '../../graphics/ProceduralPBR.js';
 import { createSteam } from '../props/CoffeeMug.js';
+import { CityPlan } from '../../city/CityPlan.js';
+import { ChunkManager } from '../../city/ChunkManager.js';
+import { InstancePool } from '../../city/InstancePool.js';
 
 /**
  * New York — a few snowy blocks at blue hour.
@@ -37,8 +40,15 @@ import { createSteam } from '../props/CoffeeMug.js';
  */
 const CROSSINGS = [-30, 48]; // z of each cross street
 const CROSS_HALF = 4; // half the width of a cross street's road
-const STREET_MIN_Z = -95;
-const STREET_MAX_Z = 90;
+/**
+ * "Lumen Core": the hand-built neighbourhood. Everything outside it is
+ * streamed in chunks from the city plan (src/city/, docs/CITY-MASTER-PLAN.md).
+ */
+const CORE = { minX: -75, maxX: 75, minZ: -101, maxZ: 96 };
+const STREET_MIN_Z = CORE.minZ;
+const STREET_MAX_Z = CORE.maxZ;
+/** How much of the city exists so far (milestone W1-1: a ring of blocks round the core). */
+const EXTENT = { minX: -330, maxX: 330, minZ: -268, maxZ: 360 };
 const FRONT = 8.2; // where a ground-floor room's front wall stands (|x|)
 const CAFE = { zMin: -11, zMax: 1, doorZ: -5, front: 8 };
 const PARK = { minX: -36, maxX: -8, minZ: -62, maxZ: -36.4 };
@@ -75,12 +85,18 @@ export class NewYorkWorld extends BaseWorld {
     this.preset = this.app.graphics.preset;
     this.shadows = this.preset.shadows;
 
-    // Optional real models (see ASSETS.md), loaded in the background meanwhile.
-    const assetsReady = Promise.all([this.app.assets.group('vehicles'), this.app.assets.group('characters')]);
+    // Real models (CC0, see ASSETS.md), loaded in the background meanwhile.
+    const assetsReady = this.app.assets.prepared();
+    // The city plan: the street grid beyond the core, streamed in chunks.
+    this.plan = new CityPlan({ seed: this.seed, extent: EXTENT, core: CORE });
+    this.walkAreas.push(...this.plan.walkAreas());
 
     this.#buildSkyAndLight();
     this.#buildGround();
-    this.signals = CROSSINGS.map((c) => new TrafficSignals({ center: { x: 0, z: c }, mainHalf: 4, crossHalf: CROSS_HALF, shadows: this.shadows }));
+    // Traffic lights at the core's two junctions and where its cross streets meet the next avenues.
+    const junctions = [];
+    for (const c of CROSSINGS) for (const x of this.plan.avenues()) junctions.push({ x, z: c });
+    this.signals = junctions.map((center) => new TrafficSignals({ center, mainHalf: 4, crossHalf: CROSS_HALF, shadows: this.shadows }));
     for (const s of this.signals) this.root.add(s.group);
     const plots = this.#planBlocks(rng);
     this.#buildCityChunks(plots, rng);
@@ -90,8 +106,9 @@ export class NewYorkWorld extends BaseWorld {
     this.#buildPark(rng);
     this.#buildLot();
     this.#buildAlley();
-    const [carModels, peopleModels] = await assetsReady;
-    this.#buildStreetLife(rng, carModels, peopleModels);
+    const models = await assetsReady;
+    this.#buildStreaming(models);
+    this.#buildStreetLife(rng, models);
     this.#buildSteam();
     this.#buildStrayLight();
 
@@ -107,7 +124,7 @@ export class NewYorkWorld extends BaseWorld {
     this.root.add(makeSkyDome({ top: 0x0b1226, horizon: 0x4a3f58, bottom: 0x1a1a24 }));
     this.root.add(makeSkyGlow({ color: 0xdfe6ff, size: 14, position: [-40, 75, -190], opacity: 0.9 })); // moon
     this.root.add(makeSkyGlow({ color: 0xff9a5a, size: 160, position: [0, 8, -240], opacity: 0.22 })); // city glow
-    this.root.add(buildSkyline(this.rng.fork('skyline')));
+    this.root.add(buildSkyline(this.rng.fork('skyline'), { distance: 420, count: 70, spread: 900, heightScale: 1.6 }));
 
     // Cool moonlight from above, warm bounce from below. The moon casts the
     // shadows: a shadow box ~50 m wide that follows you (see update()).
@@ -126,7 +143,7 @@ export class NewYorkWorld extends BaseWorld {
 
   #buildGround() {
     // A dark base under everything, so no gap ever shows the void.
-    const base = new THREE.Mesh(new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 1 }));
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x15161a, roughness: 1 }));
     base.position.y = -0.03;
     this.root.add(base);
 
@@ -155,9 +172,9 @@ export class NewYorkWorld extends BaseWorld {
     };
     for (const c of CROSSINGS) {
       for (const sx of [-1, 1]) {
-        crossRoads.push(place(new THREE.PlaneGeometry(70, CROSS_HALF * 2).rotateX(-Math.PI / 2), [sx * (4 + 35), 0, c]));
+        crossRoads.push(place(new THREE.PlaneGeometry(CORE.maxX - 4, CROSS_HALF * 2).rotateX(-Math.PI / 2), [sx * (4 + (CORE.maxX - 4) / 2), 0, c]));
         // Sidewalks along both sides of the cross street.
-        const [x0, x1] = sx > 0 ? [8, 75] : [-75, -8];
+        const [x0, x1] = sx > 0 ? [8, CORE.maxX] : [CORE.minX, -8];
         slab(x0, x1, c - 6, c - CROSS_HALF);
         slab(x0, x1, c + CROSS_HALF, c + 6);
       }
@@ -220,7 +237,8 @@ export class NewYorkWorld extends BaseWorld {
       // "Exposed" plots stand next to an open space (a street corner, the
       // lot, the alley, the park): their side walls show, so they can't have
       // a walk-in room (you'd see the room's plain side wall from outside).
-      let z = STREET_MAX_Z + 6;
+      zones.push({ zMin: -9999, zMax: CORE.minZ }); // the streamed city begins here
+      let z = CORE.maxZ;
       let last = null;
       let nextExposed = false;
       const push = (plot) => {
@@ -248,8 +266,9 @@ export class NewYorkWorld extends BaseWorld {
     // Rows of buildings along each cross street, beyond the corner buildings.
     for (const c of CROSSINGS) {
       for (const side of [-1, 1]) {
-        for (let x = 22; x < 75; ) {
+        for (let x = 22; x < CORE.maxX; ) {
           const width = rng.range(7, 12);
+          if (x + width > CORE.maxX) break; // beyond here the streamed blocks take over
           for (const zs of [-1, 1]) {
             // The park (and the buildings round it) sit south of the first street on the left.
             if (side < 0 && zs < 0 && c === CROSSINGS[0] && x < 50) continue;
@@ -544,7 +563,7 @@ export class NewYorkWorld extends BaseWorld {
     this.app.audio.addNoise(this.alleySteam, { frequency: 700, q: 0.7, volume: 0.1, refDistance: 1.2 });
   }
 
-  #buildStreetLife(rng, carModels, peopleModels) {
+  #buildStreetLife(rng, models) {
     const nearCrossing = (z, pad) => CROSSINGS.some((c) => Math.abs(z - c) < CROSS_HALF + pad);
     const doorZs = this.rooms.map((r) => ({ x: r.center.x, z: (r.box.minZ + r.box.maxZ) / 2 }));
     const nearDoor = (side, z) => doorZs.some((d) => Math.sign(d.x) === side && Math.abs(d.z - z) < 2.2);
@@ -583,11 +602,14 @@ export class NewYorkWorld extends BaseWorld {
       }
     }
     const lanes = [
-      { axis: 'z', lateral: -1.05, dir: 1, speed: 9, min: STREET_MIN_Z, max: STREET_MAX_Z },
-      { axis: 'z', lateral: 1.05, dir: -1, speed: 8, min: STREET_MIN_Z, max: STREET_MAX_Z },
+      // Every avenue, plus the two cross streets (which have traffic lights at each avenue).
+      ...this.plan.avenues().flatMap((x) => [
+        { axis: 'z', lateral: x - 1.05, dir: 1, speed: 9, min: EXTENT.minZ, max: EXTENT.maxZ },
+        { axis: 'z', lateral: x + 1.05, dir: -1, speed: 8, min: EXTENT.minZ, max: EXTENT.maxZ },
+      ]),
       ...CROSSINGS.flatMap((c) => [
-        { axis: 'x', lateral: c + 1.05, dir: 1, speed: 8, min: -72, max: 72 },
-        { axis: 'x', lateral: c - 1.05, dir: -1, speed: 8, min: -72, max: 72 },
+        { axis: 'x', lateral: c + 1.05, dir: 1, speed: 8, min: EXTENT.minX, max: EXTENT.maxX },
+        { axis: 'x', lateral: c - 1.05, dir: -1, speed: 8, min: EXTENT.minX, max: EXTENT.maxX },
       ]),
     ];
     this.traffic = new Traffic({
@@ -595,7 +617,7 @@ export class NewYorkWorld extends BaseWorld {
       lanes,
       movingCount: this.preset.traffic,
       rng: rng.fork('traffic'),
-      glbs: carModels,
+      carSet: models.cars,
       audio: this.app.audio,
       castShadow: this.shadows,
       signals: this.signals,
@@ -619,7 +641,7 @@ export class NewYorkWorld extends BaseWorld {
       ],
       sitters: [...seats.map((s) => ({ ...s, y: 0 })), { x: 7.3, z: -12.5, y: 0.15, facing: -Math.PI / 2 }, ...roomSitters],
       rng: rng.fork('people'),
-      glbs: peopleModels,
+      rigged: models.characters ? { characters: models.characters, clips: models.clips, max: this.preset.rigged, distance: 26 } : null,
       castShadow: this.shadows,
     });
     this.root.add(this.people.group);
@@ -717,6 +739,34 @@ export class NewYorkWorld extends BaseWorld {
     return { nodes, edges };
   }
 
+  /** World streaming: chunks of city blocks load and unload around you (src/city/). */
+  #buildStreaming(models) {
+    // Detail rings follow the graphics preset: less real-model detail on slower settings.
+    const near = { low: 65, medium: 85, high: 110 }[this.app.graphics.presetName] ?? 85;
+    this.pool = new InstancePool({ maxDistance: near + 40, castShadow: false, receiveShadow: this.shadows });
+    this.root.add(this.pool.group);
+    let kit = null;
+    if (models.kit) {
+      const buildings = [];
+      for (const [name, m] of Object.entries(models.kit)) {
+        if (!m.parts.length) continue;
+        this.pool.define(name, m.parts, { mid: models.kitMid?.[name]?.parts || null, midDistance: 40 });
+        if (name.startsWith('Building')) {
+          const b = m.box;
+          buildings.push({ name, width: m.size.x, depth: m.size.z, height: m.size.y, cx: (b.min.x + b.max.x) / 2, frontZ: b.max.z });
+        }
+      }
+      kit = { buildings, props: new Set(Object.keys(models.kit).filter((n) => n.startsWith('Prop'))) };
+    }
+    this.chunks = new ChunkManager({ plan: this.plan, world: this, pool: this.pool, kit, rng: this.rng.fork('chunks'), shadows: this.shadows, near, far: near + 120, unload: near + 180 });
+    this.root.add(this.chunks.group);
+    // Build what's around the spawn point before the world appears (no pop-in at the start).
+    const spawn = this.spawn.position;
+    this.chunks.budgetMs = 1e9;
+    this.chunks.update(spawn);
+    this.chunks.budgetMs = 4;
+  }
+
   #buildSteam() {
     const manhole = new THREE.Mesh(
       new THREE.CircleGeometry(0.4, 20).rotateX(-Math.PI / 2),
@@ -744,6 +794,13 @@ export class NewYorkWorld extends BaseWorld {
     );
   }
 
+  dispose() {
+    // Streaming owns things that may not be in the scene right now: free them first.
+    this.chunks?.dispose();
+    super.dispose();
+    this.pool?.dispose();
+  }
+
   /** Which room (if any) is the player standing in? */
   roomAt(p) {
     return this.rooms.find((r) => p.x > r.box.minX - 0.2 && p.x < r.box.maxX + 0.2 && p.z > r.box.minZ - 0.2 && p.z < r.box.maxZ + 0.2) || null;
@@ -751,6 +808,12 @@ export class NewYorkWorld extends BaseWorld {
 
   update(dt, t) {
     const player = this.app.player.rig.position;
+    this.chunks?.update(player);
+    this.chunks?.animate(t);
+    if (this.pool) {
+      const xr = this.app.renderer.xr;
+      this.pool.update(xr.isPresenting ? xr.getCamera() : this.app.camera);
+    }
     for (const s of this.signals) s.update(dt);
     this.traffic.update(dt, t, player);
     this.people.update(dt, t, player);

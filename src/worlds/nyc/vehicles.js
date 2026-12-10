@@ -89,7 +89,7 @@ export class Traffic {
    *                 'x' cross street) at fixed `lateral` offset, between min and max.
    * @param signals optional list of intersections (TrafficSignals): cars stop at red lights
    */
-  constructor({ parked, lanes, movingCount, rng, envMap = null, glbs = [], audio, castShadow, signals = null }) {
+  constructor({ parked, lanes, movingCount, rng, envMap = null, glbs = [], carSet = null, audio, castShadow, signals = null }) {
     this.signals = !signals ? [] : Array.isArray(signals) ? signals : [signals];
     this.group = new THREE.Group();
     this.group.name = 'Traffic';
@@ -128,7 +128,8 @@ export class Traffic {
       }
     });
 
-    if (glbs.length) this.#buildFromGLB(glbs, castShadow);
+    if (carSet && Object.keys(carSet).length) this.#buildFromCarSet(carSet, castShadow);
+    else if (glbs.length) this.#buildFromGLB(glbs, castShadow);
     else this.#buildProcedural(envMap, castShadow);
     this.#buildLights();
 
@@ -177,6 +178,52 @@ export class Traffic {
         this.group.add(signMesh);
       }
       this.instanced.push({ name, cars, parts, bodyMesh, glassMesh, tyreMesh, rimMesh, signMesh });
+    }
+  }
+
+  /**
+   * Real models (Kenney Car Kit, CC0), prepared by assets/modelPrep.js: every
+   * car of the same model is one InstancedMesh, so a dozen types = a dozen
+   * draw calls for all the traffic. Each car keeps its "type" (sedan, SUV,
+   * van) for driving and lights, and gets a matching real model.
+   */
+  #buildFromCarSet(carSet, castShadow) {
+    const choices = {
+      sedan: ['sedan', 'sedan', 'sedan-sports', 'hatchback-sports'],
+      suv: ['suv', 'suv-luxury', 'suv', 'police'],
+      van: ['van', 'delivery', 'van'],
+    };
+    const has = (n) => !!carSet[n];
+    const byModel = new Map();
+    for (const car of this.cars) {
+      let name = car.taxi && has('taxi') ? 'taxi' : this.rng.pick((choices[car.model] || ['sedan']).filter(has)) || Object.keys(carSet)[0];
+      // Now and then a bigger vehicle in traffic: a delivery truck, an ambulance, a garbage truck.
+      if (car.moving && !car.taxi && this.rng.chance(0.12)) name = this.rng.pick(['delivery', 'ambulance', 'garbage-truck', 'truck'].filter(has)) || name;
+      const m = carSet[name];
+      car.kit = name;
+      car.length = m.length;
+      car.width = m.width;
+      const half = m.length / 2;
+      car.slot = {
+        parts: {
+          lights: {
+            head: [[-m.width * 0.32, 0.62, half + 0.02], [m.width * 0.32, 0.62, half + 0.02]],
+            tail: [[-m.width * 0.36, 0.75, -half - 0.02], [m.width * 0.36, 0.75, -half - 0.02]],
+          },
+        },
+      };
+      if (!byModel.has(name)) byModel.set(name, []);
+      byModel.get(name).push(car);
+    }
+    this.kitInstanced = [];
+    for (const [name, cars] of byModel) {
+      const m = carSet[name];
+      const mesh = new THREE.InstancedMesh(m.geometry, m.material, cars.length);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.kitInstanced.push({ mesh, cars });
     }
   }
 
@@ -260,8 +307,9 @@ export class Traffic {
       target = Math.min(target, Math.max(0, (gap - 7) * 1.1));
       // 2. Stop at a red light (unless already too close to stop comfortably).
       for (const sig of this.signals) {
-        // A cross-street lane only meets its own intersection.
+        // A lane only meets the intersections it actually drives through.
         if (car.axis === 'x' && Math.abs(sig.center.z - car.lateral) > 6) continue;
+        if (car.axis === 'z' && Math.abs(sig.center.x - car.lateral) > 6) continue;
         if (sig.isGreen(car.axis)) continue;
         const toLine = (sig.stopLine(lane) - car.s) * car.dir;
         if (toLine > 0.5 && toLine < 30) target = Math.min(target, Math.max(0, (toLine - 0.5) * 0.9));
@@ -318,6 +366,16 @@ export class Traffic {
         }
         if (group.bodyMesh.instanceColor) group.bodyMesh.instanceColor.needsUpdate = true;
       }
+    } else if (this.kitInstanced) {
+      for (const { mesh, cars } of this.kitInstanced) {
+        cars.forEach((car, i) => {
+          q.setFromAxisAngle(up, car.yaw);
+          pos.set(car.x, 0, car.z);
+          m.compose(pos, q, one);
+          mesh.setMatrixAt(i, m);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+      }
     } else {
       for (const car of this.cars) {
         car.object.position.set(car.x, 0, car.z);
@@ -346,7 +404,7 @@ export class Traffic {
         tailColor.setXYZ(i * 2 + k, b, b * 0.16, b * 0.1);
       });
       if (car.moving) {
-        const front = new THREE.Vector3(0, 0.02, MODELS[car.model].length / 2 + 3.8).applyQuaternion(q).add(pos);
+        const front = new THREE.Vector3(0, 0.02, (car.length || MODELS[car.model].length) / 2 + 3.8).applyQuaternion(q).add(pos);
         m.compose(front, q, one);
         this.pools.setMatrixAt(poolIndex++, m);
         car.sound?.position.set(car.x, 0.5, car.z);
@@ -363,7 +421,7 @@ export class Traffic {
     return this.cars
       .filter((c) => !c.moving)
       .map((c) => {
-        const m = MODELS[c.model];
+        const m = { width: c.width || MODELS[c.model].width, length: c.length || MODELS[c.model].length };
         const across = { min: c.lateral - m.width / 2, max: c.lateral + m.width / 2 };
         const along = { min: c.s - m.length / 2, max: c.s + m.length / 2 };
         return c.axis === 'z'

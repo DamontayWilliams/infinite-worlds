@@ -29,6 +29,7 @@ const JOGGER = [0x2a6aa0, 0xc23b3b, 0x3a8a4a, 0x1a1c22, 0x8a4ab0];
 const SKIN = [0xf1c8a8, 0xd9a882, 0xb07a55, 0x8a5a3a, 0x5e3b26];
 const HAIR = [0x1a1410, 0x3a2618, 0x6a4a2a, 0xb89a6a, 0x2a2a2a];
 const AXIS_X = new THREE.Vector3(1, 0, 0);
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const RESPAWN_DISTANCE = 28; // people only vanish / appear this far from you
 
 export class Pedestrians {
@@ -38,7 +39,7 @@ export class Pedestrians {
    * @param idlers   [{ x, z, y?, facing }]            people standing still
    * @param sitters  [{ x, z, y?, facing }]            people sitting (benches, stools)
    */
-  constructor({ graph = null, count = 0, joggerShare = 0.12, idlers = [], sitters = [], rng, glbs = [], castShadow }) {
+  constructor({ graph = null, count = 0, joggerShare = 0.12, idlers = [], sitters = [], rng, glbs = [], rigged = null, castShadow }) {
     this.group = new THREE.Group();
     this.group.name = 'Pedestrians';
     this.rng = rng;
@@ -73,6 +74,7 @@ export class Pedestrians {
 
     if (glbs.length) this.#buildFromGLB(glbs, rng, castShadow);
     else this.#buildProcedural(castShadow);
+    if (rigged && rigged.characters.length && this.meshes) this.#buildRigged(rigged, castShadow);
     this.update(0, 0, null);
   }
 
@@ -182,8 +184,98 @@ export class Pedestrians {
     }
     for (const p of this.people) if (!p.edge) p.phase += dt * 0.8; // gentle idle sway
 
+    if (this.slots) this.#updateRigged(dt, player);
     if (this.meshes) this.#writeInstances();
-    else this.#updateRigged(dt);
+    else this.#updateGLB(dt);
+  }
+
+  // ------------------------------------------------------ rigged (near) LOD
+
+  /**
+   * Level of detail for people: the nearest few (rigged.max, set by the
+   * graphics preset) are drawn as real animated characters (CC0 Quaternius
+   * models). Everyone further away stays a cheap instanced figure. Animated
+   * skinned characters are the most expensive thing in a crowd, so we keep a
+   * fixed pool of them and hand them to whoever is closest.
+   */
+  #buildRigged({ characters, clips, max = 10, distance = 26 }, castShadow) {
+    this.rigDistance = distance;
+    const looks = Math.max(1, Math.min(characters.length, Math.ceil(max / 2)));
+    this.people.forEach((p, i) => (p.look = i % looks));
+    this.slots = [];
+    for (let k = 0; k < max; k++) {
+      const c = characters[k % looks];
+      const obj = SkeletonUtils.clone(c.template);
+      obj.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = castShadow;
+          o.frustumCulled = false;
+        }
+      });
+      const holder = new THREE.Group();
+      holder.add(obj);
+      holder.visible = false;
+      this.group.add(holder);
+      const mixer = new THREE.AnimationMixer(obj);
+      const actions = {};
+      for (const [gait, clip] of Object.entries(clips)) if (clip) actions[gait] = mixer.clipAction(clip);
+      this.slots.push({ look: k % looks, holder, mixer, actions, current: null, person: null, height: c.height });
+    }
+    this.assignTimer = 0;
+  }
+
+  #assignRigged(player) {
+    const slots = this.slots;
+    for (const s of slots) s.wanted = null;
+    if (player) {
+      // Nearest people first (not sitters: their pose is drawn by the simple figures).
+      const near = this.people
+        .filter((p) => p.gait !== 'sit')
+        .map((p) => ({ p, d: Math.hypot(p.x - player.x, p.z - player.z) + Math.abs((p.y || 0) - player.y) * 3 }))
+        .filter((e) => e.d < this.rigDistance)
+        .sort((a, b) => a.d - b.d);
+      for (const { p } of near) {
+        // Keep the slot a person already has; otherwise take a free one with their look.
+        const own = slots.find((s) => s.person === p && !s.wanted);
+        const slot = own || slots.find((s) => !s.wanted && s.look === p.look && (!s.person || !near.some((e) => e.p === s.person)));
+        if (slot) slot.wanted = p;
+      }
+    }
+    for (const p of this.people) p.rigged = null;
+    for (const s of slots) {
+      if (s.person !== s.wanted) {
+        s.person = s.wanted;
+        s.current?.stop();
+        s.current = null;
+      }
+      s.holder.visible = !!s.person;
+      if (s.person) s.person.rigged = s;
+    }
+  }
+
+  #updateRigged(dt, player) {
+    this.assignTimer -= dt;
+    if (this.assignTimer <= 0) {
+      this.assignTimer = 0.4;
+      this.#assignRigged(player);
+    }
+    for (const s of this.slots) {
+      const p = s.person;
+      if (!p) continue;
+      const gait = p.waiting || !p.edge ? 'idle' : p.gait === 'run' ? 'run' : 'walk';
+      const action = s.actions[gait] || s.actions.idle;
+      if (action && s.current !== action) {
+        action.reset().fadeIn(s.current ? 0.25 : 0).play();
+        s.current?.fadeOut(0.25);
+        s.current = action;
+      }
+      // Match the stride to the walking speed so feet don't slide.
+      if (action) action.timeScale = gait === 'walk' ? Math.max(0.3, p.speed / 1.25) : gait === 'run' ? Math.max(0.5, p.speed / 3.0) : 1;
+      s.holder.position.set(p.x, p.y || 0, p.z);
+      s.holder.rotation.y = p.facing;
+      s.holder.scale.setScalar(p.height / s.height);
+      s.mixer.update(dt);
+    }
   }
 
   // --------------------------------------------------------------- drawing
@@ -273,7 +365,7 @@ export class Pedestrians {
     }
   }
 
-  #updateRigged(dt) {
+  #updateGLB(dt) {
     for (const p of this.people) {
       const gait = p.waiting ? 'stand' : p.gait;
       const action = p.actions[gait];
@@ -293,6 +385,15 @@ export class Pedestrians {
     const X = AXIS_X;
     const Y = THREE.Object3D.DEFAULT_UP;
     this.people.forEach((p, i) => {
+      if (p.rigged) {
+        // Drawn as a real character right now: hide the simple figure.
+        for (const mesh of [this.meshes.coat, this.meshes.head, this.meshes.hair, this.meshes.hat]) mesh.setMatrixAt(i, ZERO);
+        for (const k of [i * 2, i * 2 + 1]) {
+          this.meshes.legs.setMatrixAt(k, ZERO);
+          this.meshes.arms.setMatrixAt(k, ZERO);
+        }
+        return;
+      }
       const h = p.height / 1.75; // scale everything to this person's height
       const gait = p.waiting ? 'stand' : p.gait;
       const moving = gait === 'walk' || gait === 'run';

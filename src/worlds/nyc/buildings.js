@@ -181,11 +181,11 @@ function fireEscape(p, rng) {
  * they read as silhouettes against the sky. MeshBasicMaterial = no lighting
  * maths at all, the cheapest possible material.
  */
-export function buildSkyline(rng, { distance = 170, count = 46, spread = 260 } = {}) {
+export function buildSkyline(rng, { distance = 170, count = 46, spread = 260, heightScale = 1 } = {}) {
   const geos = [];
   for (let i = 0; i < count; i++) {
     const w = rng.range(10, 26);
-    const h = rng.range(30, 120) * (rng.chance(0.12) ? 1.8 : 1);
+    const h = rng.range(30, 120) * (rng.chance(0.12) ? 1.8 : 1) * heightScale;
     const x = rng.range(-spread / 2, spread / 2);
     const z = -distance - rng.range(0, 70);
     const geo = buildingBox(w, h, w, rng.int(0, 7) / 8);
