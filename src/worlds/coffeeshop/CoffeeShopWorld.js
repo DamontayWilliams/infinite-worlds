@@ -35,6 +35,9 @@ export class CoffeeShopWorld extends BaseWorld {
   static fadeColor = 0x1a120e;
 
   async build() {
+    // Embedded = built as a room inside the New York world (no loading, a real
+    // door). Standalone = its own world (handy for testing: ?world=coffeeshop).
+    this.embedded = !!this.params.embedded;
     this.music = 'audio/music/cafe-lumen.mp3'; // add your own track there (see public/audio/music/README.md)
     this.atmosphere = { background: 0x1a120e, fogColor: 0x2a1c14, fogNear: 7, fogFar: 32 };
     this.spawn = { position: new THREE.Vector3(0, 0, 3.3), yaw: 0 };
@@ -49,10 +52,10 @@ export class CoffeeShopWorld extends BaseWorld {
     this.#buildLights();
     this.#buildDecor();
     this.#buildMug();
-    this.#buildExit();
+    if (!this.embedded) this.#buildExit();
     this.#buildPeople();
 
-    this.app.audio.setAmbience({ tone: 600, volume: 0.02 });
+    if (!this.embedded) this.app.audio.setAmbience({ tone: 600, volume: 0.02 });
   }
 
   // ---------------------------------------------------------------- room
@@ -69,6 +72,7 @@ export class CoffeeShopWorld extends BaseWorld {
     ceilTex.repeat.set(W / 4, D / 4);
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.8 }));
     ceiling.position.y = H;
+    ceiling.castShadow = this.shadows;
     this.root.add(ceiling);
 
     const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), applyPBR(new THREE.MeshStandardMaterial(), brickPBR('red'), W / 2, H / 2));
@@ -87,32 +91,54 @@ export class CoffeeShopWorld extends BaseWorld {
     wall(-W / 2, 3.6, 1.2, 0.2, 1.2, 3.2);
     // Right wall (x = +6), solid.
     wall(W / 2, H / 2, 0, 0.2, H, D);
-    // Front wall (z = +4.5): door in the middle (1.4 wide, 2.5 tall), windows either side.
-    wall(-5.2, H / 2, D / 2, 1.6, H, 0.2);
-    wall(5.2, H / 2, D / 2, 1.6, H, 0.2);
-    wall(-1.8, H / 2, D / 2, 2.2, H, 0.2);
-    wall(1.8, H / 2, D / 2, 2.2, H, 0.2);
-    wall(0, 3.35, D / 2, 1.4, 1.7, 0.2);
-    for (const cx of [-3.6, 3.6]) {
-      wall(cx, 0.5, D / 2, 1.6, 1.0, 0.2);
-      wall(cx, 3.6, D / 2, 1.6, 1.2, 0.2);
+    // Front wall (z = +4.5) — the shop front: a doorway in the middle
+    // (1.4 m wide, 2.5 m tall) and a big display window either side.
+    const front = [];
+    const frontWall = (x, y, sx, sy) => front.push([x, y, sx, sy]);
+    frontWall(-5.3, H / 2, 1.4, H);
+    frontWall(5.3, H / 2, 1.4, H);
+    frontWall(-1.05, H / 2, 0.7, H);
+    frontWall(1.05, H / 2, 0.7, H);
+    frontWall(0, 3.35, 1.4, 1.7);
+    for (const cx of [-3, 3]) {
+      frontWall(cx, 0.375, 3.2, 0.75);
+      frontWall(cx, 3.65, 3.2, 1.1);
     }
+    for (const [x, y, sx, sy] of front) wall(x, y, D / 2, sx, sy, 0.2);
     const walls = new THREE.Mesh(mergeAll(wallPieces, { color: false }), plaster);
     walls.receiveShadow = this.shadows;
+    walls.castShadow = this.shadows; // keeps moonlight from shining in through the walls
     this.root.add(walls);
     this.occluders.push(walls, back);
 
-    // The view outside: glowing night-street windows.
+    if (this.embedded) {
+      // Inside the street world, the shop front is seen from outside too:
+      // paint its outer face dark green, and glaze the windows so you can see
+      // the real street from inside (and the real café from the street).
+      const skin = front.map(([x, y, sx, sy]) => place(new THREE.BoxGeometry(sx + 0.02, sy + 0.02, 0.04), [x, y, D / 2 + 0.12]));
+      this.root.add(new THREE.Mesh(mergeAll(skin, { color: false }), new THREE.MeshStandardMaterial({ color: 0x1f3a33, roughness: 0.45, metalness: 0.1 })));
+      const glass = new THREE.MeshStandardMaterial({ color: 0x9fb8c8, transparent: true, opacity: 0.12, roughness: 0.04, metalness: 0.3, depthWrite: false });
+      for (const cx of [-3, 3]) {
+        const pane = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.35), glass);
+        pane.position.set(cx, 1.925, D / 2);
+        this.root.add(pane);
+      }
+    }
+
+    // The view outside the side window (and, standalone, the front windows):
+    // a painted night street with blurred lights.
     const outside = new THREE.MeshBasicMaterial({ map: nightWindowTexture() });
     const side = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.0), outside);
     side.position.set(-W / 2 - 0.05, 2.0, 1.2);
     side.rotation.y = Math.PI / 2;
     this.root.add(side);
-    for (const cx of [-3.6, 3.6]) {
-      const win = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 2.0), outside);
-      win.position.set(cx, 2.0, D / 2 + 0.05);
-      win.rotation.y = Math.PI;
-      this.root.add(win);
+    if (!this.embedded) {
+      for (const cx of [-3, 3]) {
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 2.35), outside);
+        win.position.set(cx, 1.925, D / 2 + 0.05);
+        win.rotation.y = Math.PI;
+        this.root.add(win);
+      }
     }
 
     // Wooden wainscot along the lower walls, ceiling beams, window sills.
@@ -218,6 +244,7 @@ export class CoffeeShopWorld extends BaseWorld {
   /** Round café tables with two chairs each. */
   #buildFurniture() {
     const parts = [];
+    const decoys = [];
     const tables = [
       { x: 1.0, z: 0.6, a: 0.3 },
       { x: 3.7, z: -0.7, a: 1.2 },
@@ -242,12 +269,41 @@ export class CoffeeShopWorld extends BaseWorld {
         for (const g of chair) place(g, [cx, 0, cz], [0, face, 0]);
         parts.push(...chair);
       }
-      // a cup and saucer on the ordinary tables
+      // Every table has the very same kind of mug — a couple of them steaming —
+      // so the one that leads somewhere doesn't stand out. Find it if you can.
       if (t.x !== MUG_TABLE.x) {
-        parts.push(colorize(place(new THREE.CylinderGeometry(0.06, 0.06, 0.01, 16), [t.x + 0.12, 0.765, t.z]), 0xf0e6d8));
-        parts.push(colorize(place(new THREE.CylinderGeometry(0.035, 0.03, 0.06, 12), [t.x + 0.12, 0.8, t.z]), 0xf0e6d8));
+        const decoy = createCoffeeMug();
+        decoy.position.set(t.x + 0.12, 0.76, t.z + 0.05);
+        decoy.rotation.y = t.a * 2;
+        decoys.push(decoy);
+        if (t.x > 3) {
+          const steam = createSteam({ count: 5, height: 0.28, width: 0.03, opacity: 0.2 });
+          steam.position.set(decoy.position.x, 0.85, decoy.position.z);
+          this.root.add(steam);
+          (this.decoySteams ||= []).push(steam);
+        }
       }
       this.obstacles.push({ x: t.x, z: t.z, r: 0.6 });
+    }
+    // All the decoy mugs merged into two meshes (china, coffee) — 2 draw calls, not 24.
+    if (decoys.length) {
+      const china = [];
+      const coffee = [];
+      for (const d of decoys) {
+        d.updateMatrixWorld(true);
+        d.traverse((o) => {
+          if (!o.isMesh) return;
+          const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+          (o.name === 'CoffeeSurface' ? coffee : china).push(g);
+        });
+      }
+      const first = decoys[0];
+      const chinaMat = first.children.find((o) => o.isMesh && o.name !== 'CoffeeSurface').material;
+      const coffeeMat = first.userData.surface.material;
+      const chinaMesh = new THREE.Mesh(mergeAll(china, { color: false }), chinaMat);
+      chinaMesh.castShadow = this.shadows;
+      this.root.add(chinaMesh, new THREE.Mesh(mergeAll(coffee, { color: false }), coffeeMat));
+      for (const d of decoys) d.traverse((o) => o.isMesh && o.geometry.dispose());
     }
     const furniture = new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }));
     furniture.castShadow = this.shadows;
@@ -256,7 +312,7 @@ export class CoffeeShopWorld extends BaseWorld {
   }
 
   #buildLights() {
-    this.root.add(new THREE.HemisphereLight(0xffe2c4, 0x3a2418, 0.9));
+    if (!this.embedded) this.root.add(new THREE.HemisphereLight(0xffe2c4, 0x3a2418, 0.9));
 
     // Pendant lamps: cord, brass shade, glowing bulb. One merged mesh each.
     const lamps = [
@@ -303,9 +359,6 @@ export class CoffeeShopWorld extends BaseWorld {
       focus.shadow.radius = 4;
     }
     this.root.add(focus, focus.target);
-    const fill = new THREE.PointLight(0xffc27a, 2.5, 5, 1.6);
-    fill.position.copy(focus.position);
-    this.root.add(fill);
     const counter = new THREE.PointLight(0xffb870, 7, 9, 1.4);
     counter.position.set(-1, H - 1.3, -2.6);
     this.root.add(counter);
@@ -362,20 +415,13 @@ export class CoffeeShopWorld extends BaseWorld {
     this.steam.position.y = 0.09;
     visual.add(this.steam);
 
-    // A faint halo under the mug, as if it were lit from within. Curious...
-    this.halo = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: softDotTexture(64), color: 0xffd6a0, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending })
-    );
-    this.halo.scale.setScalar(0.45);
-    this.halo.position.y = 0.05;
-    visual.add(this.halo);
-
     const surface = this.mug.userData.surface.material;
     this.mugHover = 0;
-    this.addPortal(
+    const mugPortal = this.addPortal(
       new Portal({
-        label: 'A cup of coffee',
-        hint: 'dive in',
+        // No label, no glow: it's just a cup of coffee… unless you click it.
+        label: null,
+        hint: null,
         position: new THREE.Vector3(MUG_TABLE.x + 0.05, tableTop + 0.05, MUG_TABLE.z - 0.08),
         visual,
         hitSize: [0.34, 0.34, 0.34],
@@ -384,11 +430,12 @@ export class CoffeeShopWorld extends BaseWorld {
         zoomPoint: new THREE.Vector3(0, 0.078 - 0.05, 0), // the coffee's surface
         onHover: (amount) => {
           this.mugHover = amount;
-          surface.emissiveIntensity = 0.15 + amount * 0.6; // the coffee glows when you look at it
+          surface.emissiveIntensity = 0.15 + amount * 0.25; // the faintest shimmer, if you look closely
         },
         target: { type: 'coffee', seed: deriveSeed(this.seed, 'the-mug'), params: { name: 'Coffee World' } },
       })
     );
+    mugPortal.netName = 'cafe-lumen/the-mug'; // its name in the save file and on the (future) server
 
     // A closed book and a candle keep the mug company.
     const extras = [
@@ -404,6 +451,18 @@ export class CoffeeShopWorld extends BaseWorld {
 
   /** A barista behind the counter and a couple of customers. */
   #buildPeople() {
+    const idlers = [
+      { x: -2.4, z: -4.1, facing: 0 }, // barista
+      { x: 0.6, z: -2.35, facing: Math.PI }, // ordering at the counter
+      { x: 4.6, z: 3.3, facing: -2.4 }, // by the front window
+    ];
+    if (this.embedded) {
+      // Inside the street world, the street's crowd draws these people too
+      // (one crowd = fewer draw calls). It reads them from here.
+      this.idlers = idlers;
+      this.obstacles.push({ x: 0.6, z: -2.35, r: 0.35 }, { x: 4.6, z: 3.3, r: 0.35 });
+      return;
+    }
     this.people = new Pedestrians({
       count: 0,
       lanes: [],
@@ -447,10 +506,9 @@ export class CoffeeShopWorld extends BaseWorld {
   }
 
   update(dt, t) {
-    this.people.update(dt, t, null);
+    this.people?.update(dt, t, null);
     this.steam.userData.update(dt, t);
-    this.halo.material.opacity = 0.14 + Math.sin(t * 1.1) * 0.05 + this.mugHover * 0.35;
-    this.halo.scale.setScalar(0.45 + this.mugHover * 0.2);
+    for (const s of this.decoySteams || []) s.userData.update(dt, t);
     this.flame.scale.y = 1.8 + Math.sin(t * 11) * 0.15 + Math.sin(t * 7.3) * 0.1;
   }
 }
