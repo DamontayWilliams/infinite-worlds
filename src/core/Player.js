@@ -65,6 +65,7 @@ export class Player {
 
   /** Place the player so their *head* ends up above `position`, facing `yaw`. */
   setPose(position, yaw = 0) {
+    this.justTeleported = true;
     this.setLook(yaw, 0);
     this.rig.position.set(position.x, position.y ?? 0, position.z);
     if (this.inVR) this.#centerHeadOver(position);
@@ -72,6 +73,7 @@ export class Player {
 
   /** VR teleport: move the rig so the head (not the rig origin) lands on the point. */
   teleportTo(point) {
+    this.justTeleported = true; // lets the network layer know this jump is legitimate
     this.rig.position.y = point.y;
     this.#centerHeadOver(point);
   }

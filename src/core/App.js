@@ -14,6 +14,7 @@ import { AudioManager } from '../audio/AudioManager.js';
 import { UI } from '../ui/UI.js';
 import { VRSession } from '../ui/VRSupport.js';
 import { registerWorlds, startWorldFromURL } from '../worlds/index.js';
+import { NetSession } from '../net/NetSession.js';
 
 /**
  * App — creates every system and runs the frame loop.
@@ -76,6 +77,10 @@ export class App {
       onEnd: () => this.#onExitVR(),
     });
     this.ui = new UI({ app: this, container });
+    // MMO foundations (offline for now — see docs/ARCHITECTURE-MMO.md).
+    // ?bots=3 in the address bar adds pretend remote players to test with.
+    const bots = Math.min(8, parseInt(new URLSearchParams(location.search).get('bots') || '0', 10) || 0);
+    this.net = new NetSession(this, { bots });
 
     this.lastTime = 0;
     this.elapsed = 0;
@@ -83,6 +88,7 @@ export class App {
   }
 
   async start() {
+    await this.net.start();
     // setAnimationLoop (not requestAnimationFrame) is required for WebXR:
     // the headset drives the frame rate (72–120 Hz on Quest).
     this.renderer.setAnimationLoop((time) => this.#frame(time));
@@ -110,6 +116,7 @@ export class App {
   /** Step through a portal, remembering where to put you if you come back. */
   enterPortal(portal) {
     if (this.transitions.busy) return;
+    this.net?.interact(portal); // tell the (local) server; it records discoveries
     // An exit door (e.g. the café door from inside) returns you to where you
     // came from, if that's the world it leads to — rather than stacking a
     // fresh copy of the street on top of your history.
@@ -151,6 +158,7 @@ export class App {
     this.desktop.update(dt);
     this.vr.update(dt);
     this.worlds.update(dt, this.elapsed);
+    this.net.update(dt);
     this.transitions.update(dt);
     this.vrToast.update(dt);
 
