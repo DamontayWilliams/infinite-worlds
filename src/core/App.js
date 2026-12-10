@@ -3,6 +3,10 @@ import { Player } from './Player.js';
 import { WorldManager } from './WorldManager.js';
 import { TransitionManager } from './TransitionManager.js';
 import { ComfortVignette } from './ComfortVignette.js';
+import { Settings } from './Settings.js';
+import { Graphics } from '../graphics/Graphics.js';
+import { AssetManager } from '../assets/AssetManager.js';
+import { VRToast } from '../ui/VRToast.js';
 import { PortalSystem } from '../interaction/PortalSystem.js';
 import { DesktopControls } from '../controls/DesktopControls.js';
 import { VRControls } from '../controls/VRControls.js';
@@ -20,6 +24,7 @@ import { registerWorlds, startWorldFromURL } from '../worlds/index.js';
 export class App {
   constructor(container) {
     this.container = container;
+    this.settings = new Settings();
 
     // ---- Renderer: the thing that draws the 3D scene onto a <canvas>.
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -27,12 +32,13 @@ export class App {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; // filmic, painterly highlights
-    this.renderer.toneMappingExposure = 1.05;
+    // "Colour grading": AgX tone mapping gives soft, filmic highlights (lamps and
+    // windows roll off gently instead of clipping to flat white).
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.25;
     this.renderer.xr.enabled = true;
     this.renderer.xr.setReferenceSpaceType('local-floor');
     // Foveation renders the edges of each eye at lower resolution — free speed on Quest.
-    this.renderer.xr.setFoveation(1);
     container.appendChild(this.renderer.domElement);
 
     // ---- Scene + camera
@@ -40,11 +46,18 @@ export class App {
     this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 1000);
     this.player = new Player(this.camera, this.renderer);
     this.scene.add(this.player.rig);
+    this.graphics = new Graphics(this);
+    this.assets = new AssetManager();
 
     // ---- Systems
-    this.audio = new AudioManager(this.camera);
+    this.audio = new AudioManager(this.camera, this.settings);
+    this.vrToast = new VRToast(this.camera);
     this.transitions = new TransitionManager(this.camera);
     this.vignette = new ComfortVignette(this.camera);
+    this.vignette.enabled = this.settings.get('vignette');
+    this.settings.onChange((key, value) => {
+      if (key === 'vignette') this.vignette.enabled = value;
+    });
     this.portals = new PortalSystem();
     this.worlds = new WorldManager({
       app: this,
@@ -57,6 +70,7 @@ export class App {
 
     this.desktop = new DesktopControls({ app: this, domElement: this.renderer.domElement });
     this.vr = new VRControls({ app: this });
+    this.vr.smoothLocomotion = this.settings.get('smoothLocomotion');
     this.vrSession = new VRSession(this.renderer, {
       onStart: () => this.#onEnterVR(),
       onEnd: () => this.#onExitVR(),
@@ -138,11 +152,26 @@ export class App {
     this.vr.update(dt);
     this.worlds.update(dt, this.elapsed);
     this.transitions.update(dt);
+    this.vrToast.update(dt);
 
-    this.renderer.render(this.scene, this.camera);
+    this.graphics.render(this.scene, this.camera);
+  }
+
+  /** A short message: on screen on desktop, floating in front of you in VR. */
+  notify(text) {
+    if (this.renderer.xr.isPresenting) this.vrToast.show(text);
+    else this.ui.toast(text);
+  }
+
+  /** Change graphics quality; reloads the current place so crowd sizes etc. update. */
+  setGraphics(name) {
+    this.settings.set('graphics', name);
+    this.worlds.reload();
   }
 
   #onEnterVR() {
+    // 'auto' quality means medium in VR: re-apply now we're presenting.
+    this.graphics.apply();
     this.player.onEnterVR();
     this.desktop.enabled = false;
     this.desktop.unlock();
@@ -152,6 +181,7 @@ export class App {
   }
 
   #onExitVR() {
+    this.graphics.apply();
     this.player.onExitVR();
     this.desktop.enabled = true;
     this.ui.setVRActive(false);
@@ -168,5 +198,6 @@ export class App {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.graphics.setSize(window.innerWidth, window.innerHeight);
   }
 }

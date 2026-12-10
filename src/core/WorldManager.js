@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clearTextureCache } from '../worlds/common/textures.js';
+import { clearPBRCache } from '../graphics/ProceduralPBR.js';
 import { smoothstep, scaleAbout } from './TransitionManager.js';
 
 /**
@@ -88,6 +89,14 @@ export class WorldManager {
       },
       { color: 0x000000, outDuration: 0.6, inDuration: 0.8 }
     );
+  }
+
+  /** Rebuild the current world in place (e.g. after changing graphics quality). */
+  async reload() {
+    if (!this.currentDescriptor || this.transitions.busy) return false;
+    const pose = this.player.getPose();
+    const descriptor = this.currentDescriptor;
+    return this.transitions.run(() => this.#load(descriptor, pose), { color: 0x000000, outDuration: 0.4, inDuration: 0.6 });
   }
 
   /** Jump straight back to the very first world. */
@@ -193,13 +202,27 @@ export class WorldManager {
       this.current.dispose();
       this.app.audio?.clearWorldSounds();
       clearTextureCache();
+      clearPBRCache();
       this.current = null;
     }
 
-    // 2. Build the new one.
+    // 2. Build the new one (this may load models and textures in the background).
     const world = new WorldClass({ app: this.app, seed: descriptor.seed, params: descriptor.params || {} });
-    await world.build();
+    this.app.ui?.setLoading(world.name || WorldClass.displayName);
+    try {
+      await world.build();
+    } finally {
+      this.app.ui?.setLoading(null);
+    }
     this.scene.add(world.root);
+
+    // Image-based lighting: an HDRI gives PBR materials realistic reflections.
+    if (world.environment && this.app.graphics) {
+      this.scene.environment = await this.app.graphics.environment(world.environment.hdri);
+      this.scene.environmentIntensity = (world.environment.intensity ?? 1) * this.app.graphics.preset.envIntensity;
+    } else {
+      this.scene.environment = null;
+    }
 
     // 3. Atmosphere: background colour + fog (fog also hides distant pop-in).
     const a = world.atmosphere;
@@ -213,6 +236,7 @@ export class WorldManager {
     this.current = world;
     this.currentDescriptor = descriptor;
     this.portals.setWorld(world);
+    this.app.audio?.setMusic(world.music);
     world.onEnter();
     this.#emit();
   }
