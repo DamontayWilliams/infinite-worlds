@@ -2,7 +2,9 @@
 
 An explorable 3D website inspired by infinite-zoom art: every small thing holds a world, and you can step inside. It runs in a normal desktop browser and in virtual reality on a Meta Quest, through the browser, using WebXR. You don't need to install an app.
 
-**Current status: Phase 2.** You start on a snowy New York street at blue hour: brownstones with lit windows, streetlights, bare trees strung with fairy lights, parked cabs and steam rising from a manhole. Halfway down the block is **Café Lumen**. Walk through its door to go inside: brick walls, pendant lamps, a chalkboard menu, and by the window a table with a single steaming mug. In Phase 3 that mug becomes the way into a much smaller world.
+**Current status: Phase 3.** You start on a snowy New York street at blue hour: brownstones with lit windows, streetlights, bare trees strung with fairy lights, parked cabs and steam rising from a manhole. Halfway down the block is **Café Lumen**. Walk through its door to go inside: brick walls, pendant lamps, a chalkboard menu, and by the window a table with a single steaming mug.
+
+**Dive into the mug.** The café swells to an enormous size around you as you shrink into the coffee, and you arrive in **Coffee World**: an ocean of coffee inside the mug's ceramic walls, with the café lamp blazing overhead like a sun through the opening. Giant marshmallows float everywhere. The nearest ones are islands, linked by bridges of biscotti, that you can walk across. On the biggest island stands a small marshmallow cottage with a lit door and a smoking chimney (Phase 4). To leave, touch the rising bubble or press B, and you grow back up into the café.
 
 The Phase 1 engine is still underneath, along with its procedural test worlds. Look for *a stray light* hovering at the street corner.
 
@@ -83,14 +85,15 @@ Then open `http://localhost:5173` in the Quest browser. The `adb reverse` comman
 
 | Input | Action |
 |---|---|
-| Point + trigger at a door or orb | Go through it |
+| Left stick | Walk smoothly in the direction you're looking |
+| Point + trigger at a door, mug or bubble | Go through it |
 | Hold trigger at the floor | Show the teleport arc; release to jump |
 | Right stick forward (hold) | Teleport arc; release to jump |
 | Right stick left / right | Snap turn 30° |
-| X button | Turn smooth walking on or off (left stick moves you) |
+| X button | Switch smooth walking off/on (teleport-only mode) |
 | B or Y button | Go back to the previous world |
 
-Teleport and snap turning are on by default because they're the most comfortable for most people. Smooth walking is opt-in.
+You can glide with the stick and teleport whenever you like; both work at once. While you glide, the edges of your view softly dim (a "comfort vignette"). It reduces motion sickness and disappears the moment you stop. Turning uses snaps rather than smooth rotation, because smooth turning is the biggest single cause of VR discomfort.
 
 ## 4. Build for publishing
 
@@ -142,7 +145,8 @@ src/
     App.js                  The conductor: renderer, scene, camera, frame loop
     Player.js               The camera "rig" (body + head), teleport, snap turn
     WorldManager.js         Loads / unloads worlds, keeps the travel history
-    TransitionManager.js    Comfortable fade-out → swap → fade-in
+    TransitionManager.js    Fades, plus the animation helpers for the shrinking zoom
+    ComfortVignette.js      Dims the edges of your view while you glide in VR
   controls/
     DesktopControls.js      WASD, mouse look, scroll-to-portal, click
     VRControls.js           Controllers, laser pointers, teleport arc, turning
@@ -160,9 +164,12 @@ src/
       buildings.js          City blocks + distant skyline (merged meshes)
       streetProps.js        Streetlights, trees, cars, benches, snow
     coffeeshop/
-      CoffeeShopWorld.js    Café Lumen's interior and the mug table
+      CoffeeShopWorld.js    Café Lumen's interior; the mug is a portal
+    coffee/
+      CoffeeWorld.js        Inside the mug: coffee ocean, marshmallow islands
     props/
       CoffeeMug.js          The mug (lathe geometry) and rising steam
+      Marshmallow.js        Rounded marshmallow shape, optional toasted top
     ThresholdWorld.js       Phase 1 plaza (reached via the stray light)
     ChamberWorld.js         Seeded placeholder worlds (endlessly nested)
     common/environment.js   Shared builders: ground, sky, lights, merging
@@ -203,6 +210,10 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 
 **Why fades instead of flying into the portal?** In VR, seeing motion that your inner ear doesn't feel causes nausea. A short fade is the standard comfortable alternative. Desktop users still get a cinematic glide toward the portal when they scroll, because that motion is under their control.
 
+**How does the "shrinking" work without moving the camera?** Being shrunk and having the world grow around you look the same. Diving into the mug makes the whole café grow 60 times bigger around the surface of the coffee (`scaleAbout` in TransitionManager.js), while your view stays exactly where your head is. Then Coffee World grows up around your feet from tiny to full size. Nothing pushes or turns your head, which is what keeps it comfortable in VR. Going back plays the same thing in reverse.
+
+**How do you stop people walking into the coffee?** `CoffeeWorld.constrain` only lets you stand on the island tops (circles) and bridges (thin rectangles). If a step would take you off the edge, you're moved to the nearest point that's still solid, so you slide along the edge instead of falling. The same check rejects teleporting into the coffee.
+
 **Why seeds?** A seed is a number that produces the same "random" choices every time. Because of that, a world can be fully thrown away when you leave and rebuilt identically when you return. The history only needs to store a few numbers per world, which is what makes an *infinite* universe possible on a headset with limited memory.
 
 **Why dispose()?** Three.js keeps geometry and textures in the graphics card's memory until you explicitly free them. `BaseWorld.dispose()` frees everything a world created, so memory stays flat no matter how deep you go. In testing, 12 worlds deep used the same memory as 1 world deep.
@@ -237,7 +248,7 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 
 ## 8. Debugging tips
 
-- To start directly in a given world, add `?world=` to the address: `http://localhost:5173/?world=coffeeshop`. Other values are `nyc`, `threshold` and `chamber`.
+- To start directly in a given world, add `?world=` to the address: `http://localhost:5173/?world=coffeeshop`. Other values are `nyc`, `coffee`, `threshold` and `chamber`.
 - Press **F12** in the browser to open the developer tools. Errors appear in the **Console** tab.
 - The app is available as `app` in the console. Try `app.worlds.history`, `app.worlds.current.name` or `app.renderer.info.render.calls`.
 - To debug on a Quest, connect it by USB with Developer Mode on and open `chrome://inspect` in Chrome on your computer.
@@ -247,7 +258,7 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 
 - [x] Phase 1: Three.js engine, desktop navigation, WebXR, portals, world manager, history
 - [x] Phase 2: New York street + coffee shop
-- [ ] Phase 3: Coffee mug portal → miniature world
+- [x] Phase 3: Coffee mug portal → miniature world (+ smooth VR movement)
 - [ ] Phase 4: Marshmallow civilization
 - [ ] Phase 5: Recursive procedural world generation
 - [ ] Phase 6: Visual quality, performance, audio, VR comfort polish
