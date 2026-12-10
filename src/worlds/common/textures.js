@@ -438,3 +438,93 @@ export function paintingTexture(seed) {
     }, { repeat: false })
   );
 }
+
+// ---------------------------------------------------------------- coffee
+
+/** Swirls of crema on dark coffee, for the surface of the coffee ocean. */
+export function cremaSwirlTexture() {
+  return cached('crema-swirl', () =>
+    canvasTexture(512, 512, (ctx, w, h) => {
+      ctx.fillStyle = '#2c180c';
+      ctx.fillRect(0, 0, w, h);
+      const r = rand(41);
+      // Big soft blotches of lighter crema...
+      for (let i = 0; i < 26; i++) {
+        const x = r() * w;
+        const y = r() * h;
+        const rad = 30 + r() * 110;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, rad);
+        g.addColorStop(0, `rgba(${110 + r() * 30},${70 + r() * 20},${42 + r() * 15},0.4)`);
+        g.addColorStop(1, 'rgba(120,70,40,0)');
+        ctx.fillStyle = g;
+        // draw 9 times offset so the tile wraps seamlessly
+        for (const dx of [-w, 0, w]) for (const dy of [-h, 0, h]) {
+          ctx.save();
+          ctx.translate(dx, dy);
+          ctx.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+          ctx.restore();
+        }
+      }
+      // ...and thin swirling ribbons of foam.
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 18; i++) {
+        ctx.strokeStyle = `rgba(${200 + r() * 25},${168 + r() * 25},${130 + r() * 25},${0.12 + r() * 0.18})`;
+        ctx.lineWidth = 2 + r() * 7;
+        let x = r() * w;
+        let y = r() * h;
+        let a = r() * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        for (let k = 0; k < 40; k++) {
+          a += (r() - 0.45) * 0.5;
+          x += Math.cos(a) * 9;
+          y += Math.sin(a) * 9;
+          ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    })
+  );
+}
+
+/**
+ * A ripple "normal map": colours that encode which way the surface tilts at
+ * each pixel. The lighting reads it to fake tiny waves, so a flat disc looks
+ * like rippling liquid with no extra geometry. Built from overlapping sine waves
+ * that tile seamlessly.
+ */
+export function rippleNormalTexture() {
+  return cached('ripples', () =>
+    canvasTexture(256, 256, (ctx, w, h) => {
+      const img = ctx.createImageData(w, h);
+      const waves = [
+        [3, 2, 0.0],
+        [-2, 5, 1.3],
+        [5, -3, 2.1],
+        [1, 7, 0.7],
+      ];
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let dx = 0;
+          let dy = 0;
+          for (const [kx, ky, p] of waves) {
+            const phase = ((kx * x) / w + (ky * y) / h) * Math.PI * 2 + p;
+            const c = Math.cos(phase);
+            dx += kx * c;
+            dy += ky * c;
+          }
+          const s = 0.035;
+          const nx = -dx * s;
+          const ny = -dy * s;
+          const len = Math.hypot(nx, ny, 1);
+          const i = (y * w + x) * 4;
+          img.data[i] = ((nx / len) * 0.5 + 0.5) * 255;
+          img.data[i + 1] = ((ny / len) * 0.5 + 0.5) * 255;
+          img.data[i + 2] = ((1 / len) * 0.5 + 0.5) * 255;
+          img.data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }, { color: false })
+  );
+}
