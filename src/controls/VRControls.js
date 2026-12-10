@@ -7,11 +7,15 @@ import * as THREE from 'three';
  *   Trigger elsewhere (hold) .... aim a teleport arc; release to jump
  *   Right stick forward (hold) .. same teleport arc, release to jump
  *   Right stick left / right .... snap turn 30°
- *   Left stick .................. smooth walking (off by default; X toggles it)
+ *   Left stick .................. walk smoothly in the direction you're looking
+ *   X ........................... switch smooth walking off/on (teleport-only mode)
  *   B or Y ...................... go back to the previous world
  *
- * Comfort defaults: teleport + snap turn are the least nausea-inducing ways to
- * move in VR, so they're on by default. Smooth walking is opt-in.
+ * Both styles are available at once: glide with the stick, or teleport when
+ * you want to cover distance quickly. While you glide, a soft vignette dims the
+ * edges of your view (see core/ComfortVignette.js) to keep it comfortable.
+ * Snap turning stays the default for turning, because smooth *turning* is the
+ * single biggest cause of VR discomfort.
  */
 const SNAP_ANGLE = THREE.MathUtils.degToRad(30);
 const ARC_SEGMENTS = 32;
@@ -21,8 +25,9 @@ export class VRControls {
     this.app = app;
     this.renderer = app.renderer;
     this.player = app.player;
-    this.smoothLocomotion = false;
-    this.smoothSpeed = 1.8;
+    this.smoothLocomotion = true; // fluent thumbstick movement, on by default
+    this.smoothSpeed = 2.0; // metres per second — a brisk walk
+    this.currentSpeed = 0; // how fast the stick is moving you (drives the vignette)
 
     this.controllers = [];
     this.raycaster = new THREE.Raycaster();
@@ -100,12 +105,14 @@ export class VRControls {
 
   update(dt) {
     if (!this.player.inVR) return;
+    this.currentSpeed = 0;
     for (const state of this.controllers) {
       if (!state.controller.visible) continue;
       this.#updatePointer(state);
       this.#updateGamepad(state, dt);
       if (state.aiming) this.#updateArc(state);
     }
+    this.app.vignette?.update(dt, this.currentSpeed);
   }
 
   /** Point the laser and highlight any portal it touches. */
@@ -155,14 +162,23 @@ export class VRControls {
     if (state.handedness === 'left') {
       if (justPressed(4)) {
         this.smoothLocomotion = !this.smoothLocomotion;
-        this.app.ui?.toast(this.smoothLocomotion ? 'Smooth walking on' : 'Smooth walking off');
+        this.app.ui?.toast(this.smoothLocomotion ? 'Smooth walking on' : 'Teleport only');
+        this.#flashHint(state, this.smoothLocomotion ? 0x9fe0a8 : 0xffd9a0);
       }
-      if (this.smoothLocomotion && (Math.abs(sx) > 0.15 || Math.abs(sy) > 0.15)) {
+      // While a world transition is playing, hold still (it'd feel odd to drift).
+      const travelling = this.app.transitions.busy;
+      if (this.smoothLocomotion && !travelling && (Math.abs(sx) > 0.15 || Math.abs(sy) > 0.15)) {
+        // Ease in from the dead zone so small pushes give slow, precise steps.
+        const mag = Math.min(1, (Math.hypot(sx, sy) - 0.15) / 0.85);
+        const k = (mag * mag) / Math.max(1e-3, Math.hypot(sx, sy));
+        const mx = sx * k;
+        const my = sy * k;
+        this.currentSpeed = Math.hypot(mx, my) * this.smoothSpeed;
         const fwd = this.player.getForward(this._fwd);
         const right = this._right.crossVectors(fwd, THREE.Object3D.DEFAULT_UP);
         const rig = this.player.rig.position;
-        rig.addScaledVector(fwd, -sy * this.smoothSpeed * dt);
-        rig.addScaledVector(right, sx * this.smoothSpeed * dt);
+        rig.addScaledVector(fwd, -my * this.smoothSpeed * dt);
+        rig.addScaledVector(right, mx * this.smoothSpeed * dt);
         // Keep the *head* out of walls: constrain it, then move the rig by the correction.
         const world = this.app.worlds.current;
         if (world) {
@@ -241,6 +257,15 @@ export class VRControls {
         inDuration: 0.15,
       });
     }
+  }
+
+  /** Toasts are invisible in a headset, so blink the controller tip instead. */
+  #flashHint(state, color) {
+    const tip = state.grip.children[0]?.children[1];
+    if (!tip) return;
+    tip.material.color.set(color);
+    clearTimeout(state.hintTimer);
+    state.hintTimer = setTimeout(() => tip.material.color.set(0xffd9a0), 900);
   }
 
   // ------------------------------------------------------------------ visuals

@@ -120,6 +120,11 @@ export class DesktopControls {
     if (!this.enabled || this.player.inVR) return;
 
     this.#updateHover();
+    // Hold still while travelling between worlds (looking around is still fine).
+    if (this.app.transitions.busy) {
+      this.velocity.set(0, 0, 0);
+      return;
+    }
 
     // ---- WASD walking, with a little easing so starts/stops feel soft.
     const fwd = this.player.getForward(this._fwd);
