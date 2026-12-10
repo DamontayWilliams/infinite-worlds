@@ -2,11 +2,26 @@
 
 An explorable 3D website inspired by infinite-zoom art: every small thing holds a world, and you can step inside. It runs in a normal desktop browser and in virtual reality on a Meta Quest, through the browser, using WebXR. You don't need to install an app.
 
-**Current status: Phase 3.** You start on a snowy New York street at blue hour: brownstones with lit windows, streetlights, bare trees strung with fairy lights, parked cabs and steam rising from a manhole. Halfway down the block is **Café Lumen**. Walk through its door to go inside: brick walls, pendant lamps, a chalkboard menu, and by the window a table with a single steaming mug.
+**Current status: Phase 3.5, "The Living City".** You start on a snowy New York street at blue hour. A few blocks are now one continuous place with **no loading screens**:
 
-**Dive into the mug.** The café swells to an enormous size around you as you shrink into the coffee, and you arrive in **Coffee World**: an ocean of coffee inside the mug's ceramic walls, with the café lamp blazing overhead like a sun through the opening. Giant marshmallows float everywhere. The nearest ones are islands, linked by bridges of biscotti, that you can walk across. On the biggest island stands a small marshmallow cottage with a lit door and a smoking chimney (Phase 4). To leave, touch the rising bubble or press B, and you grow back up into the café.
+- **Two intersections** with working traffic lights, walk / don't-walk signals and zebra crossings. Cars stop at red lights (their brake lights come on), and pedestrians wait for the walk signal before crossing.
+- **Café Lumen** is a real room behind a real door. Walk up and the door swings open, then step inside. Its windows look out on the actual street.
+- **Six walk-in shops:** a deli, a bookshop, a diner, an office lobby, a laundromat and a gallery. **Shops with a glowing neon "OPEN" sign are open, so walk in.** Shops with their shutters down are closed for the night.
+- **An apartment building** with a doorman, a real staircase you climb, an upstairs hallway, and a furnished flat (number 2B) whose window looks down on the street.
+- **A park** with a fountain, benches, lamps, trees, a fence, people strolling or sitting, and pigeons that burst into the air when you get close.
+- **A parking lot** and **a back alley** with dumpsters, a steaming vent and a single bulb.
+- **People** walk a path network round the blocks and through the park. Some jog, some sit, they step round each other and round you, and they wait at crossings.
 
-**Visual upgrade, part 1 (street + café):** physically based materials (wet asphalt with puddles, concrete slabs, recessed glossy windows, brick, varnished wood), night-sky HDRI reflections, moonlight shadows, cast-iron streetlights, fire escapes, moving traffic that stops for you, people walking the sidewalks, city and café sounds, glow on lights (desktop), and Low / Medium / High graphics settings. Real 3D models (cars, people) can be dropped in later; see **[ASSETS.md](ASSETS.md)**.
+**The mug is hidden now.** Somewhere in Café Lumen, one cup of coffee among many is the way into **Coffee World**. Nothing glows and nothing is labelled. If you find it, you find it. Click it (or point and pull the trigger in VR) and you shrink into the coffee, as before.
+
+**MMO foundations:** player and entity IDs, zones, server-authoritative message design, inventory, persistent discoveries and a pretend local server. This is the groundwork for multiplayer, not multiplayer itself. See **[docs/ARCHITECTURE-MMO.md](docs/ARCHITECTURE-MMO.md)**.
+
+**Earlier phases:**
+
+- **Coffee World:** an ocean of coffee inside the mug, with marshmallow islands, biscotti bridges, and a cottage for Phase 4. Leave by touching the rising bubble or pressing B.
+- **The visual upgrade:** PBR materials, HDRI reflections, shadows, and Low / Medium / High graphics.
+
+Real 3D models (cars, people, avatars) can be dropped in later; see **[ASSETS.md](ASSETS.md)**.
 
 There is no music for now; add your own tracks in `public/audio/music/` (see the README there).
 
@@ -50,9 +65,11 @@ To stop the server, click in the terminal and press **Ctrl + C**.
 | Mouse | Look |
 | W A S D / arrow keys | Walk |
 | Double-tap W, or hold Shift | Run |
-| Scroll up while looking at a door or orb | Lock on and glide into it |
+| Walk up to a door | It swings open by itself; walk through |
+| Walk onto stairs | You climb them; no button needed |
+| Scroll up while looking at a portal (an orb, or something hidden…) | Lock on and glide into it |
 | Scroll down | Cancel the glide / drift backwards |
-| Click while looking at a door or orb | Step straight in |
+| Click while looking at a portal | Step straight in |
 | B or Backspace | Go back to the previous world |
 | H | Return to the first world |
 | M | Sound on/off |
@@ -95,8 +112,9 @@ Then open `http://localhost:5173` in the Quest browser. The `adb reverse` comman
 | Left stick up twice, quickly | Run (until you let go of the stick) |
 | Click the left stick | Comfort vignette (narrowed vision while moving) on/off; **off by default** |
 | Click the right stick | Graphics quality: Low → Medium → High |
-| Point + trigger at a door, mug or bubble | Go through it |
-| Hold trigger at the floor | Show the teleport arc; release to jump |
+| Walk up to a door / onto stairs | Doors open themselves; stairs carry you up and down |
+| Point + trigger at a portal (an orb, the bubble, or something hidden…) | Go through it |
+| Hold trigger at the floor | Show the teleport arc; release to jump (walls stop the arc) |
 | Right stick forward (hold) | Teleport arc; release to jump |
 | Right stick left / right | Snap turn 30° |
 | X button | Switch smooth walking off/on (teleport-only mode) |
@@ -175,13 +193,20 @@ src/
     index.js                List of world types + the starting world
     BaseWorld.js            The template every world follows (incl. walls/collisions)
     nyc/
-      NewYorkWorld.js       The street: layout, lights, café front, snow
-      buildings.js          City blocks, fire escapes, distant skyline (merged meshes)
+      NewYorkWorld.js       The neighbourhood: layout, walk areas, rooms, streaming, snow
+      buildings.js          City blocks (in chunks), fire escapes, open ground floors, skyline
+      interiors.js          Walk-in shops: deli, books, diner, office lobby, laundromat, gallery
+      apartment.js          The apartment building: lobby, stairs, hallway, flat 2B
+      park.js               The park: lawns, paths, fountain, benches, fence
+      birds.js              Pigeons that take off when you come close
+      trafficLights.js      Signals + walk/don't-walk lights for one intersection
       streetProps.js        Streetlights, trees, benches, snow
-      vehicles.js           Parked cars + moving traffic (instanced, or GLB models)
-      pedestrians.js        Walking/standing people (instanced, or rigged GLB models)
+      vehicles.js           Parked cars + traffic with signals & brake lights (or GLB models)
+      pedestrians.js        People on a path network: walk, jog, sit, wait at crossings
+    common/Door.js          Doors that swing open as you approach; room placement helper
     coffeeshop/
-      CoffeeShopWorld.js    Café Lumen's interior; the mug is a portal
+      CoffeeShopWorld.js    Café Lumen's interior (built inside the street, or on its own);
+                            one of its mugs is the hidden portal
     coffee/
       CoffeeWorld.js        Inside the mug: coffee ocean, marshmallow islands
     props/
@@ -191,8 +216,15 @@ src/
     ChamberWorld.js         Seeded placeholder worlds (endlessly nested)
     common/environment.js   Shared builders: ground, sky, lights, merging
     common/textures.js      Procedural textures: facades, brick, wood, signs
+  net/                      MMO foundations (see docs/ARCHITECTURE-MMO.md)
+    NetSession.js           Wires the pieces below into the game
+    ids.js, protocol.js     Player/entity/zone IDs; the message types
+    EntityRegistry.js       Everything that exists, as plain data
+    NetworkAdapter.js       The door to "the server" (LocalAdapter: offline stand-in, bots)
+    RemoteAvatars.js        Draws other players from snapshots (smoothly interpolated)
+    NpcManager.js, Interactions.js, Inventory.js, WorldState.js, Combat.js
   audio/
-    AudioManager.js         Synthesised ambience + 3D (positional) sounds
+    AudioManager.js         Synthesised ambience + 3D (positional) sounds, birdsong
   ui/
     UI.js                   Title card, HUD, buttons
     VRSupport.js            Checks for VR support, starts/ends VR sessions
@@ -284,6 +316,8 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 - The app is available as `app` in the console. Try `app.worlds.history`, `app.worlds.current.name` or `app.renderer.info.render.calls`.
 - To debug on a Quest, connect it by USB with Developer Mode on and open `chrome://inspect` in Chrome on your computer.
 - To test VR without a headset, install the **Immersive Web Emulator** extension for Chrome or Edge, made by Meta.
+- Add `?bots=3` to the address to see three pretend remote players, which tests the multiplayer drawing code.
+- `app.net.state.discoveries` lists the secrets you've found. To start fresh, clear the site's data, or run `localStorage.removeItem('infinite-worlds:state')`.
 
 ## Roadmap
 
@@ -291,6 +325,7 @@ About 60 times a second on desktop (72–120 on Quest), `App` runs the steps bel
 - [x] Phase 2: New York street + coffee shop
 - [x] Phase 3: Coffee mug portal → miniature world (+ smooth VR movement)
 - [x] Visual upgrade, part 1: New York street + Café Lumen (PBR, HDRI, shadows, traffic, people, presets)
+- [x] Phase 3.5: The Living City: seamless café, hidden mug, shops, apartment, park, signals, smarter crowds, MMO foundations
 - [ ] Phase 4: Marshmallow civilization
 - [ ] Phase 5: Recursive procedural world generation
 - [ ] Phase 6: Visual quality, performance, audio, VR comfort polish
