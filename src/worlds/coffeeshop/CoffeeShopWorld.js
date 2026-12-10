@@ -5,14 +5,14 @@ import { Portal } from '../../interaction/Portal.js';
 import { mergeAll, colorize, place, softDotTexture } from '../common/environment.js';
 import {
   woodTexture,
-  brickTexture,
-  plasterTexture,
   chalkboardTexture,
   nightWindowTexture,
   paintingTexture,
 } from '../common/textures.js';
 import { createCoffeeMug, createSteam } from '../props/CoffeeMug.js';
 import { deriveSeed } from '../../procedural/SeededRandom.js';
+import { woodFloorPBR, brickPBR, plasterPBR, applyPBR } from '../../graphics/ProceduralPBR.js';
+import { Pedestrians } from '../nyc/pedestrians.js';
 
 /**
  * Café Lumen — the inside of the coffee shop.
@@ -35,9 +35,13 @@ export class CoffeeShopWorld extends BaseWorld {
   static fadeColor = 0x1a120e;
 
   async build() {
+    this.music = 'audio/music/cafe-lumen.mp3'; // add your own track there (see public/audio/music/README.md)
     this.atmosphere = { background: 0x1a120e, fogColor: 0x2a1c14, fogNear: 7, fogFar: 32 };
     this.spawn = { position: new THREE.Vector3(0, 0, 3.3), yaw: 0 };
     this.bounds = { minX: -W / 2 + 0.2, maxX: W / 2 - 0.2, minZ: -D / 2 + 0.2, maxZ: D / 2 - 0.2 };
+    // Soft indoor HDRI for reflections on the espresso machine, glass and varnish.
+    this.environment = { hdri: 'apartment', intensity: 0.35 };
+    this.shadows = this.app.graphics.preset.shadows;
 
     this.#buildRoom();
     this.#buildCounter();
@@ -46,33 +50,34 @@ export class CoffeeShopWorld extends BaseWorld {
     this.#buildDecor();
     this.#buildMug();
     this.#buildExit();
+    this.#buildPeople();
 
-    this.app.audio.setAmbience({ root: 130.8, airiness: 0.25, volume: 0.035 });
+    this.app.audio.setAmbience({ tone: 600, volume: 0.02 });
   }
 
   // ---------------------------------------------------------------- room
 
   #buildRoom() {
-    const floorTex = woodTexture('warm');
-    floorTex.repeat.set(W / 4, D / 4);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ map: floorTex }));
+    // Varnished floorboards (PBR): the pendant lamps glint off the varnish.
+    const floorMat = applyPBR(new THREE.MeshStandardMaterial(), woodFloorPBR(), W / 4, D / 4);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(-Math.PI / 2), floorMat);
+    floor.receiveShadow = this.shadows;
     this.root.add(this.addTeleportSurface(floor));
 
     const ceilTex = woodTexture('dark').clone();
     ceilTex.needsUpdate = true;
     ceilTex.repeat.set(W / 4, D / 4);
-    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ map: ceilTex }));
+    const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(W, D).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ map: ceilTex, roughness: 0.8 }));
     ceiling.position.y = H;
     this.root.add(ceiling);
 
-    const brick = brickTexture();
-    brick.repeat.set(W / 2.5, H / 2.5);
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshLambertMaterial({ map: brick }));
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(W, H), applyPBR(new THREE.MeshStandardMaterial(), brickPBR('red'), W / 2, H / 2));
+    back.receiveShadow = this.shadows;
     back.position.set(0, H / 2, -D / 2);
     this.root.add(back);
 
     // Plaster walls with openings for windows and the door, built from blocks.
-    const plaster = new THREE.MeshLambertMaterial({ map: plasterTexture('#d9c3a2') });
+    const plaster = applyPBR(new THREE.MeshStandardMaterial(), plasterPBR([217, 195, 162]), 3, 1.5);
     const wallPieces = [];
     const wall = (x, y, z, sx, sy, sz) => wallPieces.push(place(new THREE.BoxGeometry(sx, sy, sz), [x, y, z]));
     // Left wall (x = -6) with one wide window, z from -0.4 to 2.8, y from 1.0 to 3.0
@@ -93,6 +98,7 @@ export class CoffeeShopWorld extends BaseWorld {
       wall(cx, 3.6, D / 2, 1.6, 1.2, 0.2);
     }
     const walls = new THREE.Mesh(mergeAll(wallPieces, { color: false }), plaster);
+    walls.receiveShadow = this.shadows;
     this.root.add(walls);
     this.occluders.push(walls, back);
 
@@ -117,13 +123,14 @@ export class CoffeeShopWorld extends BaseWorld {
     trim.push(colorize(place(new THREE.BoxGeometry(0.06, 1.0, 4.0), [-W / 2 + 0.13, 0.5, -2.45]), wood));
     trim.push(colorize(place(new THREE.BoxGeometry(0.35, 0.06, 3.3), [-W / 2 + 0.2, 1.02, 1.2]), 0x5a3a26));
     for (let x = -4.5; x <= 4.5; x += 3) trim.push(colorize(place(new THREE.BoxGeometry(0.25, 0.3, D), [x, H - 0.15, 0]), 0x2e1e14));
-    this.root.add(new THREE.Mesh(mergeAll(trim, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    this.root.add(new THREE.Mesh(mergeAll(trim, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })));
 
     // A warm rug under the tables.
     const rug = new THREE.Mesh(
       new THREE.PlaneGeometry(5.5, 3.6).rotateX(-Math.PI / 2),
-      new THREE.MeshLambertMaterial({ color: 0x6b2e22 })
+      new THREE.MeshStandardMaterial({ color: 0x6b2e22, roughness: 1 })
     );
+    rug.receiveShadow = this.shadows;
     rug.position.set(2.4, 0.005, 1.0);
     this.root.add(rug);
   }
@@ -157,12 +164,12 @@ export class CoffeeShopWorld extends BaseWorld {
     parts.push(colorize(place(new THREE.ConeGeometry(0.13, 0.25, 12), [-0.8, 1.53, -3.6], [Math.PI, 0, 0]), 0x5a3a20));
     // Register
     parts.push(colorize(place(new THREE.BoxGeometry(0.4, 0.25, 0.35), [-3.4, 1.2, -3.3], [-0.3, 0.2, 0]), 0x2b2a33));
-    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })));
 
     // Pastry case: glass box with croissants and (foreshadowing!) marshmallows.
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(1.6, 0.5, 0.6),
-      new THREE.MeshLambertMaterial({ color: 0xcfe6ee, transparent: true, opacity: 0.18, depthWrite: false })
+      new THREE.MeshStandardMaterial({ color: 0xcfe6ee, transparent: true, opacity: 0.16, roughness: 0.03, metalness: 0.2, depthWrite: false })
     );
     glass.position.set(1.3, 1.32, -3.5);
     this.root.add(glass);
@@ -171,12 +178,13 @@ export class CoffeeShopWorld extends BaseWorld {
     for (let i = 0; i < 7; i++) {
       treats.push(colorize(place(new RoundedBoxGeometry(0.08, 0.08, 0.08, 2, 0.025), [1.45 + (i % 4) * 0.12, 1.11 + Math.floor(i / 4) * 0.09, -3.55 + (i % 2) * 0.1], [0, i, 0]), 0xfbf6ef));
     }
-    this.root.add(new THREE.Mesh(mergeAll(treats, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    this.root.add(new THREE.Mesh(mergeAll(treats, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })));
 
     // Chalkboard menu
     const menu = new THREE.Mesh(
       new THREE.PlaneGeometry(2.4, 1.8),
-      new THREE.MeshLambertMaterial({
+      new THREE.MeshStandardMaterial({
+        roughness: 0.95,
         map: chalkboardTexture('Café Lumen', [
           ['Espresso', '3.00'],
           ['Cappuccino', '4.25'],
@@ -189,11 +197,16 @@ export class CoffeeShopWorld extends BaseWorld {
     menu.position.set(2.0, 2.65, -D / 2 + 0.03);
     this.root.add(menu);
 
-    // A little radio on the shelf plays soft chords (spatial audio).
-    this.radio = new THREE.Object3D();
-    this.radio.position.set(-0.3, 2.6, -4.3);
-    this.root.add(this.radio);
-    this.app.audio.addChord(this.radio, { frequencies: [146.83, 185, 220, 277.18], volume: 0.3, refDistance: 3 });
+    // Café sounds (all spatial): quiet conversations around the tables, cups
+    // clinking at the counter, and the espresso machine's hiss.
+    const room = new THREE.Object3D();
+    room.position.set(2.5, 1.2, 0.8);
+    this.root.add(room);
+    this.app.audio.addMurmur(room, { volume: 0.3, refDistance: 3 });
+    const counterSpot = new THREE.Object3D();
+    counterSpot.position.set(-1.2, 1.1, -3.4);
+    this.root.add(counterSpot);
+    this.app.audio.addClinks(counterSpot, { volume: 0.12, every: [2.5, 8] });
     const machine = new THREE.Object3D();
     machine.position.set(-1.6, 1.3, -3.5);
     this.root.add(machine);
@@ -236,7 +249,10 @@ export class CoffeeShopWorld extends BaseWorld {
       }
       this.obstacles.push({ x: t.x, z: t.z, r: 0.6 });
     }
-    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    const furniture = new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 }));
+    furniture.castShadow = this.shadows;
+    furniture.receiveShadow = this.shadows;
+    this.root.add(furniture);
   }
 
   #buildLights() {
@@ -263,7 +279,7 @@ export class CoffeeShopWorld extends BaseWorld {
       glow.push(x, H - drop - 0.16, z);
     }
     this.root.add(new THREE.Mesh(mergeAll(cords, { uv: false, color: false }), new THREE.MeshBasicMaterial({ color: 0x111111 })));
-    this.root.add(new THREE.Mesh(mergeAll(shades, { uv: false, color: false }), new THREE.MeshLambertMaterial({ color: 0xa8823e, side: THREE.DoubleSide })));
+    this.root.add(new THREE.Mesh(mergeAll(shades, { uv: false, color: false }), new THREE.MeshStandardMaterial({ color: 0xa8823e, side: THREE.DoubleSide, metalness: 0.9, roughness: 0.35 })));
     this.root.add(new THREE.Mesh(mergeAll(bulbs, { uv: false, color: false }), new THREE.MeshBasicMaterial({ color: 0xfff0d0 })));
     const glowGeo = new THREE.BufferGeometry();
     glowGeo.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3));
@@ -274,10 +290,22 @@ export class CoffeeShopWorld extends BaseWorld {
       )
     );
 
-    // Two real lights: one over the mug's table (the focal point), one over the counter.
-    const focus = new THREE.PointLight(0xffc27a, 5, 6, 1.4);
+    // The focal light: a warm spotlight from the pendant over the mug's table.
+    // It casts the room's shadows (table, chairs, mug) when shadows are on.
+    const focus = new THREE.SpotLight(0xffc27a, 14, 8, Math.PI / 3.2, 0.6, 1.4);
     focus.position.set(MUG_TABLE.x, H - 2.2, MUG_TABLE.z);
-    this.root.add(focus);
+    focus.target.position.set(MUG_TABLE.x, 0, MUG_TABLE.z);
+    if (this.shadows) {
+      focus.castShadow = true;
+      const size = this.app.graphics.preset.shadowMapSize;
+      focus.shadow.mapSize.set(size, size);
+      focus.shadow.bias = -0.0005;
+      focus.shadow.radius = 4;
+    }
+    this.root.add(focus, focus.target);
+    const fill = new THREE.PointLight(0xffc27a, 2.5, 5, 1.6);
+    fill.position.copy(focus.position);
+    this.root.add(fill);
     const counter = new THREE.PointLight(0xffb870, 7, 9, 1.4);
     counter.position.set(-1, H - 1.3, -2.6);
     this.root.add(counter);
@@ -305,14 +333,14 @@ export class CoffeeShopWorld extends BaseWorld {
       }
       this.obstacles.push({ x: px, z: pz, r: 0.35 });
     }
-    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })));
+    this.root.add(new THREE.Mesh(mergeAll(parts, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8 })));
     this.obstacles.push({ minX: sx - 0.25, maxX: W / 2, minZ: -3.5, maxZ: -1.7 });
 
     // Three small paintings — "every picture hides a world".
     [0.4, 1.6, 2.8].forEach((z, i) => {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.74), new THREE.MeshLambertMaterial({ color: 0x8a6a3a }));
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.9, 0.74), new THREE.MeshStandardMaterial({ color: 0x8a6a3a, metalness: 0.5, roughness: 0.4 }));
       frame.position.set(W / 2 - 0.12, 2.3 + (i % 2) * 0.15, z);
-      const art = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.78), new THREE.MeshLambertMaterial({ map: paintingTexture(i + 3) }));
+      const art = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.78), new THREE.MeshStandardMaterial({ map: paintingTexture(i + 3), roughness: 0.7 }));
       art.position.set(W / 2 - 0.16, frame.position.y, z);
       art.rotation.y = -Math.PI / 2;
       this.root.add(frame, art);
@@ -327,6 +355,7 @@ export class CoffeeShopWorld extends BaseWorld {
 
     this.mug = createCoffeeMug();
     this.mug.rotation.y = 0.6;
+    this.mug.traverse((o) => (o.castShadow = this.shadows));
     visual.add(this.mug);
 
     this.steam = createSteam({ count: 7, height: 0.32, width: 0.035, opacity: 0.25 });
@@ -366,17 +395,36 @@ export class CoffeeShopWorld extends BaseWorld {
       colorize(place(new THREE.BoxGeometry(0.16, 0.03, 0.22), [MUG_TABLE.x - 0.2, tableTop + 0.015, MUG_TABLE.z + 0.15], [0, 0.4, 0]), 0x3b5a4a),
       colorize(place(new THREE.CylinderGeometry(0.03, 0.03, 0.08, 12), [MUG_TABLE.x + 0.22, tableTop + 0.04, MUG_TABLE.z + 0.2]), 0xf3e9dc),
     ];
-    this.root.add(new THREE.Mesh(mergeAll(extras, { uv: false }), new THREE.MeshLambertMaterial({ vertexColors: true })));
+    this.root.add(new THREE.Mesh(mergeAll(extras, { uv: false }), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 })));
     this.flame = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd080 }));
     this.flame.scale.set(1, 1.8, 1);
     this.flame.position.set(MUG_TABLE.x + 0.22, tableTop + 0.1, MUG_TABLE.z + 0.2);
     this.root.add(this.flame);
   }
 
+  /** A barista behind the counter and a couple of customers. */
+  #buildPeople() {
+    this.people = new Pedestrians({
+      count: 0,
+      lanes: [],
+      idlers: [
+        { x: -2.4, z: -4.1, facing: 0 }, // barista
+        { x: 0.6, z: -2.35, facing: Math.PI }, // ordering at the counter
+        { x: 4.6, z: 3.3, facing: -2.4 }, // by the front window
+      ],
+      zMin: -10,
+      zMax: 10,
+      rng: this.rng.fork('people'),
+      castShadow: this.shadows,
+    });
+    this.root.add(this.people.group);
+    this.obstacles.push({ x: 0.6, z: -2.35, r: 0.35 }, { x: 4.6, z: 3.3, r: 0.35 });
+  }
+
   /** The street door, from the inside. Leads back out to New York. */
   #buildExit() {
     const group = new THREE.Group();
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 0.08), new THREE.MeshLambertMaterial({ color: 0x2a1d14 }));
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.3, 0.08), new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.5 }));
     group.add(slab);
     const glassMat = new THREE.MeshBasicMaterial({ map: nightWindowTexture(), color: 0xc8d0ff });
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 1.3), glassMat);
@@ -399,6 +447,7 @@ export class CoffeeShopWorld extends BaseWorld {
   }
 
   update(dt, t) {
+    this.people.update(dt, t, null);
     this.steam.userData.update(dt, t);
     this.halo.material.opacity = 0.14 + Math.sin(t * 1.1) * 0.05 + this.mugHover * 0.35;
     this.halo.scale.setScalar(0.45 + this.mugHover * 0.2);
