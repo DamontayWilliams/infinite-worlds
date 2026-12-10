@@ -26,6 +26,8 @@ export class Portal {
     onHover = null,
     hitSize = null,
     hint = 'click or scroll to enter',
+    zoom = false,
+    zoomPoint = null,
   }) {
     this.target = target;
     this.label = label;
@@ -36,6 +38,8 @@ export class Portal {
     this.float = float; // orbs bob and breathe; doors stay put
     this.onHover = onHover; // custom highlight for custom visuals
     this.hint = hint;
+    this.zoom = zoom; // true = shrink into it with the scaling transition
+    this.zoomPoint = zoomPoint; // local point to shrink toward (defaults to the centre)
     this.hovered = false;
     this.hoverAmount = 0; // eased 0..1 so highlights fade smoothly
     this.phase = Math.random() * Math.PI * 2;
