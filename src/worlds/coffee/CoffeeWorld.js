@@ -45,6 +45,7 @@ export class CoffeeWorld extends BaseWorld {
   static fadeColor = 0x2a170c;
 
   async build() {
+    this.music = 'audio/music/coffee-world.mp3'; // add your own track there (see public/audio/music/README.md)
     this.atmosphere = { background: 0x3a2618, fogColor: 0x4e3424, fogNear: 50, fogFar: 430 };
     this.spawn = { position: new THREE.Vector3(0, 0, 4), yaw: 0 };
     this.walkRadius = 10_000; // walking limits come from the islands instead (see constrain)
@@ -61,7 +62,14 @@ export class CoffeeWorld extends BaseWorld {
     this.motes = makeMotes({ count: 260, radius: 30, height: 14, color: 0xfff2d6, size: 0.09, rng: this.rng.fork('sugar') });
     this.root.add(this.motes);
 
-    this.app.audio.setAmbience({ root: 65.41, airiness: 0.55, volume: 0.05 });
+    this.app.audio.setAmbience({ tone: 220, width: 1.4, volume: 0.05, rumble: 0.5 });
+    // Coffee lapping against the island edges.
+    for (const is of ISLANDS.slice(0, 3)) {
+      const edge = new THREE.Object3D();
+      edge.position.set(is.x + is.r, COFFEE_Y, is.z);
+      this.root.add(edge);
+      this.app.audio.addNoise(edge, { frequency: 420, q: 0.7, volume: 0.12, refDistance: 2 });
+    }
   }
 
   // ------------------------------------------------------------ the space
@@ -285,7 +293,7 @@ export class CoffeeWorld extends BaseWorld {
     group.rotation.y = 0.5;
     this.root.add(group);
     this.obstacles.push({ x: group.position.x, z: group.position.z, r: 1.0 });
-    this.app.audio.addChord(group, { frequencies: [261.6, 329.6, 392.0], volume: 0.12, refDistance: 2 });
+    this.app.audio.addNoise(this.chimneySmoke, { frequency: 2200, q: 1.5, volume: 0.03, refDistance: 1 }); // a crackling hearth
   }
 
   /** A big glossy bubble: touch it to float back up to the café. */
@@ -304,7 +312,7 @@ export class CoffeeWorld extends BaseWorld {
     glow.scale.setScalar(2.4);
     visual.add(glow);
 
-    const portal = this.addPortal(
+    this.addPortal(
       new Portal({
         label: 'A rising bubble',
         hint: 'float back up to the café',
@@ -321,7 +329,6 @@ export class CoffeeWorld extends BaseWorld {
         target: { type: 'coffeeshop', seed: 1, params: { name: 'Café Lumen' } },
       })
     );
-    this.app.audio.addChord(portal.object, { frequencies: [523.3, 659.3, 784.0], volume: 0.1, refDistance: 1.2 });
     this.obstacles.push({ x: -3.8, z: 1.8, r: 0.6 });
   }
 
