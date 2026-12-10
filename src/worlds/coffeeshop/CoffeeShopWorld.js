@@ -12,14 +12,15 @@ import {
   paintingTexture,
 } from '../common/textures.js';
 import { createCoffeeMug, createSteam } from '../props/CoffeeMug.js';
+import { deriveSeed } from '../../procedural/SeededRandom.js';
 
 /**
  * Café Lumen — the inside of the coffee shop.
  *
  * A warm, low-lit room: brick behind the counter, wooden floor, pendant
  * lamps, rain-blurred city lights in the windows. By the side window there's
- * one table with a single steaming mug. In Phase 3 that mug becomes the door
- * to the next, much smaller world.
+ * one table with a single steaming mug — and the mug is a portal: dive in and
+ * you shrink into Coffee World.
  *
  * Room: x from -6 to 6, z from -4.5 (counter wall) to 4.5 (street door), 4.2 m tall.
  */
@@ -318,25 +319,47 @@ export class CoffeeShopWorld extends BaseWorld {
     });
   }
 
-  /** The table by the window, with the mug that matters. */
+  /** The table by the window, with the mug that matters — it's a portal. */
   #buildMug() {
     const tableTop = 0.76;
+    const visual = new THREE.Group();
+    visual.position.y = -0.05; // the portal's centre sits 5 cm above the table
+
     this.mug = createCoffeeMug();
-    this.mug.position.set(MUG_TABLE.x + 0.05, tableTop, MUG_TABLE.z - 0.08);
     this.mug.rotation.y = 0.6;
-    this.root.add(this.mug);
+    visual.add(this.mug);
 
     this.steam = createSteam({ count: 7, height: 0.32, width: 0.035, opacity: 0.25 });
-    this.steam.position.set(this.mug.position.x, tableTop + 0.09, this.mug.position.z);
-    this.root.add(this.steam);
+    this.steam.position.y = 0.09;
+    visual.add(this.steam);
 
     // A faint halo under the mug, as if it were lit from within. Curious...
     this.halo = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: softDotTexture(64), color: 0xffd6a0, transparent: true, opacity: 0.18, depthWrite: false, blending: THREE.AdditiveBlending })
     );
     this.halo.scale.setScalar(0.45);
-    this.halo.position.set(this.mug.position.x, tableTop + 0.05, this.mug.position.z);
-    this.root.add(this.halo);
+    this.halo.position.y = 0.05;
+    visual.add(this.halo);
+
+    const surface = this.mug.userData.surface.material;
+    this.mugHover = 0;
+    this.addPortal(
+      new Portal({
+        label: 'A cup of coffee',
+        hint: 'dive in',
+        position: new THREE.Vector3(MUG_TABLE.x + 0.05, tableTop + 0.05, MUG_TABLE.z - 0.08),
+        visual,
+        hitSize: [0.34, 0.34, 0.34],
+        enterDistance: 1.35,
+        zoom: true,
+        zoomPoint: new THREE.Vector3(0, 0.078 - 0.05, 0), // the coffee's surface
+        onHover: (amount) => {
+          this.mugHover = amount;
+          surface.emissiveIntensity = 0.15 + amount * 0.6; // the coffee glows when you look at it
+        },
+        target: { type: 'coffee', seed: deriveSeed(this.seed, 'the-mug'), params: { name: 'Coffee World' } },
+      })
+    );
 
     // A closed book and a candle keep the mug company.
     const extras = [
@@ -377,7 +400,8 @@ export class CoffeeShopWorld extends BaseWorld {
 
   update(dt, t) {
     this.steam.userData.update(dt, t);
-    this.halo.material.opacity = 0.14 + Math.sin(t * 1.1) * 0.05;
+    this.halo.material.opacity = 0.14 + Math.sin(t * 1.1) * 0.05 + this.mugHover * 0.35;
+    this.halo.scale.setScalar(0.45 + this.mugHover * 0.2);
     this.flame.scale.y = 1.8 + Math.sin(t * 11) * 0.15 + Math.sin(t * 7.3) * 0.1;
   }
 }
