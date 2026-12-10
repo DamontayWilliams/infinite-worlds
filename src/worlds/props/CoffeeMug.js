@@ -86,7 +86,7 @@ function cremaTexture() {
  * Wisps of steam: a handful of soft sprites that rise, drift and fade, then
  * start again. Call steam.userData.update(dt, t) every frame.
  */
-export function createSteam({ count = 6, height = 0.22, width = 0.03, opacity = 0.22, size = 1, color = 0xfff4e6 } = {}) {
+export function createSteam({ count = 6, height = 0.22, width = 0.03, opacity = 0.22, size = 1, color = 0xfff4e6, rate = 0.25 } = {}) {
   const group = new THREE.Group();
   group.name = 'Steam';
   const material = new THREE.SpriteMaterial({
@@ -106,7 +106,7 @@ export function createSteam({ count = 6, height = 0.22, width = 0.03, opacity = 
   }
   group.userData.update = (dt, t) => {
     for (const s of puffs) {
-      const p = (t * 0.25 + s.userData.phase) % 1; // 0 → 1 over 4 s
+      const p = (t * rate + s.userData.phase) % 1; // 0 → 1 over 1/rate seconds
       s.position.set(Math.sin(t * 0.8 + s.userData.phase * 6) * width * p + s.userData.drift * p, p * height, 0);
       const puff = (0.03 + p * 0.07) * size;
       s.scale.set(puff, puff * 1.4, 1);
