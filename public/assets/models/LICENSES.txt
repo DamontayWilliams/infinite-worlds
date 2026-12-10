@@ -1,0 +1,7 @@
+Third-party models in this folder. All CC0 1.0 (public domain): https://creativecommons.org/publicdomain/zero/1.0/
+
+city/        Downtown City MegaKit (Standard) by Quaternius - https://quaternius.com
+vehicles/    Car Kit 3.1 by Kenney - https://kenney.nl/assets/car-kit
+characters/  Ultimate Modular Men / Women by Quaternius - https://quaternius.com
+
+See ASSETS.md in the project root for details.
