@@ -21,7 +21,7 @@ export class InstancePool {
     this.receiveShadow = receiveShadow;
     this.nextId = 1;
     this.handles = new Map(); // id → { model, item }
-    this._frustum = new THREE.Frustum();
+    this._frustums = [new THREE.Frustum(), new THREE.Frustum()];
     this._m = new THREE.Matrix4();
     this._sphere = new THREE.Sphere();
     this._cam = new THREE.Vector3();
@@ -102,11 +102,23 @@ export class InstancePool {
     model.capacity = capacity;
   }
 
-  /** Cull against the camera and rewrite the visible instance lists. */
+  /**
+   * Cull against the camera and rewrite the visible instance lists.
+   * In VR, pass the headset camera: each eye has its own view, and a copy is
+   * kept if EITHER eye can see it. (The headset camera's own projection is the
+   * left eye's only — testing just that made buildings vanish from the right eye.)
+   */
   update(camera) {
-    camera.updateMatrixWorld();
-    this._frustum.setFromProjectionMatrix(this._m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    camera.getWorldPosition(this._cam);
+    const eyes = camera.isArrayCamera && camera.cameras.length ? camera.cameras : [camera];
+    if (!camera.isArrayCamera) camera.updateMatrixWorld();
+    const frustums = eyes.slice(0, 2).map((eye, i) =>
+      this._frustums[i].setFromProjectionMatrix(this._m.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse)),
+    );
+    // Read the position straight from matrixWorld. (getWorldPosition() would
+    // recompute the headset camera's matrix WITHOUT the player rig it rides on,
+    // as if you were standing at the world's origin.)
+    this._cam.setFromMatrixPosition(camera.matrixWorld);
+    const seen = (sphere) => frustums.some((f) => f.intersectsSphere(sphere));
     const maxD = this.maxDistance;
     for (const model of this.models.values()) {
       this.#ensureCapacity(model, model.items.length);
@@ -116,7 +128,7 @@ export class InstancePool {
         const d = it.center.distanceTo(this._cam) - it.radius;
         if (d > maxD) continue;
         this._sphere.set(it.center, it.radius * 1.15); // a little slack for head turns between frames
-        if (!this._frustum.intersectsSphere(this._sphere)) continue;
+        if (!seen(this._sphere)) continue;
         if (model.mid && d > model.midDistance) {
           for (const mesh of model.mid.meshes) mesh.setMatrixAt(nm, it.matrix);
           nm++;
