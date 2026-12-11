@@ -69,3 +69,15 @@ Grow the café neighbourhood toward 1 km², one district at a time, starting wit
 - signals at every intersection
 - KTX2 textures
 - a re-check of the budgets on a real Quest
+
+## Fixes after the first real Quest test (10 Dec 2026)
+
+The headset test found that the city ran smoothly. It also turned up the problems below, now fixed (and tested again in simulation):
+
+| Problem seen in the headset | Cause | Fix |
+|---|---|---|
+| Buildings missing while walking around | Two culling bugs. In VR, culling (skipping things you can't see) used the headset camera without the player rig it rides on, so it acted as if you were near the café. It also used only the left eye's view | `InstancePool.update()` now reads the true head position from `matrixWorld` and keeps anything either eye can see |
+| Half-built buildings / seeing inside | `prepareKit` forced every wall one-sided and threw away the kit's `MI_InteriorWall` / `MI_InteriorFloor` pieces. Those are the backing walls behind the windows and the closed backs of each building | Walls stay double-sided (as the kit was authored) and the interior pieces are kept. Cost: +2–8 % triangles, +10–18 draw calls |
+| People's feet sinking into the ground | Sidewalks are 15 cm above the road, but walkers moved at road level. On top of that, the Quaternius walk cycles dip the soles 1.5–6 cm below the model's origin | `NewYorkWorld.groundAt()` gives the curb height and walkers step up onto it. Each character's dip is measured once (`measureFootLift`) and the character is lifted by it |
+
+**Also added:** jumping (Space on desktop, the A button in VR). It's about 0.66 m high and lasts about 0.7 s, kept low for comfort.
