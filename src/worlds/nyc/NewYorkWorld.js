@@ -161,7 +161,9 @@ export class NewYorkWorld extends BaseWorld {
     // Every sidewalk slab is merged into one mesh, every cross-street road into another.
     const slabs = [];
     const crossRoads = [];
+    this.curbs = []; // raised sidewalk rectangles, for groundAt()
     const slab = (x0, x1, z0, z1) => {
+      this.curbs.push({ x0, x1, z0, z1, y: 0.15 });
       // A raised 15 cm concrete sidewalk slab, with UVs in real metres.
       const w = x1 - x0;
       const len = z1 - z0;
@@ -643,6 +645,7 @@ export class NewYorkWorld extends BaseWorld {
       rng: rng.fork('people'),
       rigged: models.characters ? { characters: models.characters, clips: models.clips, max: this.preset.rigged, distance: 26 } : null,
       castShadow: this.shadows,
+      groundAt: (x, z) => this.groundAt(x, z),
     });
     this.root.add(this.people.group);
     for (const p of [{ x: 6.9, z: -1.6 }, { x: -6.5, z: CROSSINGS[0] + CROSS_HALF + 2.6 }, { x: 5.6, z: 9.4 }]) this.obstacles.push({ x: p.x, z: p.z, r: 0.35, y: 0 });
@@ -799,6 +802,12 @@ export class NewYorkWorld extends BaseWorld {
     this.chunks?.dispose();
     super.dispose();
     this.pool?.dispose();
+  }
+
+  /** Height of the ground at (x, z): sidewalks are a 15 cm curb above the road. */
+  groundAt(x, z) {
+    for (const c of this.curbs) if (x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1) return c.y;
+    return 0;
   }
 
   /** Which room (if any) is the player standing in? */

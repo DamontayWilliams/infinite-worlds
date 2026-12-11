@@ -39,11 +39,14 @@ export class Pedestrians {
    * @param idlers   [{ x, z, y?, facing }]            people standing still
    * @param sitters  [{ x, z, y?, facing }]            people sitting (benches, stools)
    */
-  constructor({ graph = null, count = 0, joggerShare = 0.12, idlers = [], sitters = [], rng, glbs = [], rigged = null, castShadow }) {
+  constructor({ graph = null, count = 0, joggerShare = 0.12, idlers = [], sitters = [], rng, glbs = [], rigged = null, castShadow, groundAt = null }) {
     this.group = new THREE.Group();
     this.group.name = 'Pedestrians';
     this.rng = rng;
     this.people = [];
+    // groundAt(x, z) → height of the ground there (sidewalks are 15 cm above
+    // the road). Without it everyone walks at road level and sinks into curbs.
+    this.groundAt = groundAt || (() => 0);
     this.graph = graph ? prepareGraph(graph) : null;
 
     const person = (extra) => ({
@@ -69,7 +72,7 @@ export class Pedestrians {
         this.people.push(p);
       }
     }
-    for (const it of idlers) this.people.push(person({ x: it.x, y: it.y || 0, z: it.z, facing: it.facing, gait: 'stand', hat: rng.chance(0.3) }));
+    for (const it of idlers) this.people.push(person({ x: it.x, y: it.y ?? this.groundAt(it.x, it.z), z: it.z, facing: it.facing, gait: 'stand', hat: rng.chance(0.3) }));
     for (const it of sitters) this.people.push(person({ x: it.x, y: it.y || 0, z: it.z, facing: it.facing, gait: 'sit' }));
 
     if (glbs.length) this.#buildFromGLB(glbs, rng, castShadow);
@@ -180,6 +183,9 @@ export class Pedestrians {
       p.x = A.x + p.hx * p.t - p.hz * p.offset;
       p.z = A.z + p.hz * p.t + p.hx * p.offset;
       p.facing = Math.atan2(p.hx, p.hz);
+      // Step up onto / down off the curb quickly but not instantly.
+      const ground = this.groundAt(p.x, p.z);
+      p.y += (ground - p.y) * Math.min(1, dt * 14);
       p.phase += dt * p.speed * (p.gait === 'run' ? 3.4 : 5.2);
     }
     for (const p of this.people) if (!p.edge) p.phase += dt * 0.8; // gentle idle sway
@@ -219,7 +225,7 @@ export class Pedestrians {
       const mixer = new THREE.AnimationMixer(obj);
       const actions = {};
       for (const [gait, clip] of Object.entries(clips)) if (clip) actions[gait] = mixer.clipAction(clip);
-      this.slots.push({ look: k % looks, holder, mixer, actions, current: null, person: null, height: c.height });
+      this.slots.push({ look: k % looks, holder, mixer, actions, current: null, person: null, height: c.height, footLift: c.footLift || 0 });
     }
     this.assignTimer = 0;
   }
@@ -271,9 +277,11 @@ export class Pedestrians {
       }
       // Match the stride to the walking speed so feet don't slide.
       if (action) action.timeScale = gait === 'walk' ? Math.max(0.3, p.speed / 1.25) : gait === 'run' ? Math.max(0.5, p.speed / 3.0) : 1;
-      s.holder.position.set(p.x, p.y || 0, p.z);
+      const scale = p.height / s.height;
+      // footLift: this character's walk cycle dips its soles below its origin.
+      s.holder.position.set(p.x, (p.y || 0) + s.footLift * scale, p.z);
       s.holder.rotation.y = p.facing;
-      s.holder.scale.setScalar(p.height / s.height);
+      s.holder.scale.setScalar(scale);
       s.mixer.update(dt);
     }
   }
