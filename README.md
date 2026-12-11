@@ -65,6 +65,7 @@ To stop the server, click in the terminal and press **Ctrl + C**.
 | Mouse | Look |
 | W A S D / arrow keys | Walk |
 | Double-tap W, or hold Shift | Run |
+| Space | Jump |
 | Walk up to a door | It swings open by itself; walk through |
 | Walk onto stairs | You climb them; no button needed |
 | Scroll up while looking at a portal (an orb, or something hidden…) | Lock on and glide into it |
@@ -114,8 +115,9 @@ Then open `http://localhost:5173` in the Quest browser. The `adb reverse` comman
 | Click the right stick | Graphics quality: Low → Medium → High |
 | Walk up to a door / onto stairs | Doors open themselves; stairs carry you up and down |
 | Point + trigger at a portal (an orb, the bubble, or something hidden…) | Go through it |
-| Hold trigger at the floor | Show the teleport arc; release to jump (walls stop the arc) |
-| Right stick forward (hold) | Teleport arc; release to jump |
+| Hold trigger at the floor | Show the teleport arc; release to go there (walls stop the arc) |
+| Right stick forward (hold) | Teleport arc; release to go there |
+| A button | Jump (works while walking or running too) |
 | Right stick left / right | Snap turn 30° |
 | X button | Switch smooth walking off/on (teleport-only mode) |
 | B or Y button | Go back to the previous world |
