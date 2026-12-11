@@ -339,7 +339,7 @@ export class CoffeeWorld extends BaseWorld {
    * take you off the edge, you're moved to the nearest point that's still on
    * solid marshmallow (or biscotti) — so you slide along the edge instead.
    */
-  constrain(position, radius = 0.3) {
+  constrain(position, radius = 0.3, feetY = position.y) {
     let best = null;
     let bestDist = Infinity;
     const consider = (x, z) => {
@@ -354,7 +354,7 @@ export class CoffeeWorld extends BaseWorld {
       const dx = position.x - is.x;
       const dz = position.z - is.z;
       const d = Math.hypot(dx, dz);
-      if (d <= r) return super.constrain(position, radius) && position; // on an island: fine
+      if (d <= r) return super.constrain(position, radius, feetY) && position; // on an island: fine
       consider(is.x + (dx / d) * r, is.z + (dz / d) * r);
     }
     for (const b of this.bridges) {
@@ -368,12 +368,12 @@ export class CoffeeWorld extends BaseWorld {
       const dz = position.z - cz;
       const d = Math.hypot(dx, dz);
       const hw = b.hw - radius;
-      if (d <= hw) return super.constrain(position, radius) && position;
+      if (d <= hw) return super.constrain(position, radius, feetY) && position;
       consider(cx + (dx / (d || 1)) * hw, cz + (dz / (d || 1)) * hw);
     }
     position.x = best[0];
     position.z = best[1];
-    return super.constrain(position, radius) && position;
+    return super.constrain(position, radius, feetY) && position;
   }
 
   update(dt, t) {
