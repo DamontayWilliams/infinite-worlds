@@ -157,6 +157,7 @@ export class App {
 
     this.desktop.update(dt);
     this.vr.update(dt);
+    this.player.updateJump(dt);
     this.worlds.update(dt, this.elapsed);
     this.net.update(dt);
     this.transitions.update(dt);

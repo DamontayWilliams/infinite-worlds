@@ -27,6 +27,15 @@ export class Player {
     this.camera.rotation.order = 'YXZ';
     this.camera.position.set(0, this.eyeHeight, 0);
 
+    // Jumping: how high above the floor you are right now, and how fast you're
+    // rising (+) or falling (−). The floor itself still comes from the world, so
+    // jumping on stairs or inside a shop just works.
+    this.jumpY = 0;
+    this.jumpVelocity = 0;
+    this.jumpSpeed = 3.6; // m/s upward at take-off → about 0.66 m high, 0.7 s in the air
+    this.gravity = 9.8;
+    this.onJump = null; // optional callback (a sound)
+
     this._v = new THREE.Vector3();
     this._head = new THREE.Vector3();
   }
@@ -59,6 +68,46 @@ export class Player {
     return target.normalize();
   }
 
+  /** True while in the air. */
+  get airborne() {
+    return this.jumpY > 0 || this.jumpVelocity > 0;
+  }
+
+  /** Start a jump (ignored if you're already in the air). */
+  jump() {
+    if (this.airborne) return false;
+    this.jumpVelocity = this.jumpSpeed;
+    this.onJump?.();
+    return true;
+  }
+
+  /** Where your feet would be if you weren't jumping (= the floor). */
+  get floorUnderY() {
+    return this.rig.position.y - this.jumpY;
+  }
+
+  /**
+   * Called once a frame, after the movement code. Takes the old jump height off,
+   * applies gravity, and puts the new height back on: so it works whether or
+   * not the movement code touched the rig's height this frame.
+   */
+  updateJump(dt) {
+    if (!this.airborne) return;
+    const floor = this.rig.position.y - this.jumpY;
+    this.jumpVelocity -= this.gravity * dt;
+    this.jumpY += this.jumpVelocity * dt;
+    if (this.jumpY <= 0) {
+      this.jumpY = 0;
+      this.jumpVelocity = 0;
+    }
+    this.rig.position.y = floor + this.jumpY;
+  }
+
+  #cancelJump() {
+    this.jumpY = 0;
+    this.jumpVelocity = 0;
+  }
+
   getPose() {
     return { position: this.rig.position.clone(), yaw: this.yaw };
   }
@@ -66,6 +115,7 @@ export class Player {
   /** Place the player so their *head* ends up above `position`, facing `yaw`. */
   setPose(position, yaw = 0) {
     this.justTeleported = true;
+    this.#cancelJump();
     this.setLook(yaw, 0);
     this.rig.position.set(position.x, position.y ?? 0, position.z);
     if (this.inVR) this.#centerHeadOver(position);
@@ -74,6 +124,7 @@ export class Player {
   /** VR teleport: move the rig so the head (not the rig origin) lands on the point. */
   teleportTo(point) {
     this.justTeleported = true; // lets the network layer know this jump is legitimate
+    this.#cancelJump();
     this.rig.position.y = point.y;
     this.#centerHeadOver(point);
   }
