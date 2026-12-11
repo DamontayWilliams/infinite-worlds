@@ -28,6 +28,7 @@ export class UI {
         <dl class="intro__keys">
           <div><dt>W A S D</dt><dd>walk</dd></div>
           <div><dt>W W / Shift</dt><dd>run</dd></div>
+          <div><dt>Space</dt><dd>jump</dd></div>
           <div><dt>Mouse</dt><dd>look</dd></div>
           <div><dt>Scroll</dt><dd>glide toward a door or light</dd></div>
           <div><dt>Click</dt><dd>step inside</dd></div>
