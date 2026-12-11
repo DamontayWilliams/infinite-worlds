@@ -168,6 +168,11 @@ export class VRControls {
       }
     }
 
+    if (state.handedness === 'right' && justPressed(4) && !this.app.transitions.busy) {
+      // A button: jump.
+      this.player.jump();
+    }
+
     if (state.handedness === 'right' && justPressed(3)) {
       // Right stick click: cycle graphics quality.
       const order = ['low', 'medium', 'high'];
@@ -220,10 +225,10 @@ export class VRControls {
         const world = this.app.worlds.current;
         if (world) {
           const head = this.player.getHeadPosition(new THREE.Vector3());
-          const fixed = world.constrain(head.clone(), 0.3, rig.y);
+          const fixed = world.constrain(head.clone(), 0.3, this.player.floorUnderY);
           rig.x += fixed.x - head.x;
           rig.z += fixed.z - head.z;
-          rig.y = world.floorY; // follow floors up and down stairs
+          rig.y = world.floorY + this.player.jumpY; // follow floors up and down stairs (plus any jump)
         }
       }
     }

@@ -90,6 +90,10 @@ export class DesktopControls {
         e.preventDefault();
         this.app.worlds.back();
       }
+      if (e.code === 'Space') {
+        e.preventDefault(); // (don't scroll the page)
+        if (!this.app.transitions.busy) this.player.jump();
+      }
       if (e.code === 'KeyH') this.app.worlds.home();
       if (e.code === 'KeyM') this.app.audio.toggleMute();
     });
@@ -195,8 +199,8 @@ export class DesktopControls {
     if (!world) return;
     // Constrain where the head is (on desktop it sits right above the rig).
     const rig = this.player.rig.position;
-    world.constrain(rig);
-    rig.y = world.floorY; // follow floors up and down stairs
+    world.constrain(rig, 0.3, this.player.floorUnderY);
+    rig.y = world.floorY + this.player.jumpY; // follow floors up and down stairs (plus any jump)
   }
 
   resetMotion() {
