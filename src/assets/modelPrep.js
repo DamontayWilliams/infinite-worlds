@@ -39,6 +39,46 @@ export function toFloatGeometry(g) {
 // ---------------------------------------------------------------- people
 
 /** Returns { template, height } — clone `template` with SkeletonUtils.clone. */
+/**
+ * How far a character's lowest point dips below its origin while animated.
+ * Some walk cycles push the feet a few centimetres below the model's "floor";
+ * lifting the character by this much keeps the soles on the ground.
+ * (Measured once per character; samples each clip across its whole cycle.)
+ */
+export function measureFootLift(template, clips, samples = 16) {
+  const root = template.clone(true);
+  // A plain clone shares the skeleton; rebind a private one so we don't disturb the template.
+  const meshes = [];
+  root.traverse((o) => o.isSkinnedMesh && meshes.push(o));
+  const src = [];
+  template.traverse((o) => o.isSkinnedMesh && src.push(o));
+  meshes.forEach((m, i) => {
+    const bones = src[i].skeleton.bones.map((b) => root.getObjectByName(b.name));
+    if (bones.every(Boolean)) m.bind(new THREE.Skeleton(bones, src[i].skeleton.boneInverses), m.bindMatrix);
+  });
+  const mixer = new THREE.AnimationMixer(root);
+  const box = new THREE.Box3();
+  let lowest = 0;
+  for (const clip of clips) {
+    if (!clip) continue;
+    mixer.stopAllAction();
+    mixer.clipAction(clip).reset().play();
+    for (let i = 0; i <= samples; i++) {
+      mixer.setTime((clip.duration * i) / samples);
+      root.updateMatrixWorld(true);
+      for (const m of meshes) {
+        m.skeleton.update();
+        m.computeBoundingBox();
+        box.copy(m.boundingBox).applyMatrix4(m.matrixWorld);
+        lowest = Math.min(lowest, box.min.y);
+      }
+    }
+  }
+  mixer.stopAllAction();
+  for (const m of meshes) m.skeleton.dispose();
+  return -lowest; // e.g. 0.056 → raise by 5.6 cm
+}
+
 export function prepareCharacter(gltf) {
   const scene = gltf.scene;
   scene.updateMatrixWorld(true);
@@ -202,7 +242,9 @@ export function prepareKit(gltf, { nightWindows = true, reuseMaterials = null } 
       mat.opacity = 0.35;
       mat.depthWrite = false;
     }
-    mat.side = THREE.FrontSide;
+    // Keep the kit's own setting: it's authored double-sided, because many of
+    // its walls are single sheets meant to be seen from both sides. Forcing
+    // one-sided made walls vanish from behind (you could see into buildings).
     materials.set(m, mat);
     return mat;
   };
@@ -217,7 +259,8 @@ export function prepareKit(gltf, { nightWindows = true, reuseMaterials = null } 
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       if (mats.length > 1) return; // the kit uses one material per primitive
       const mat = fixMaterial(mats[0]);
-      if (/^MI_Interior/i.test(mat.name)) return; // walls/floors inside buildings you can't enter: skip
+      // (MI_InteriorWall / MI_InteriorFloor are kept: they're the backing walls
+      // that close the building behind its windows.)
       const g = toFloatGeometry(o.geometry.clone());
       g.applyMatrix4(o.matrixWorld);
       for (const n of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(n)) g.deleteAttribute(n);

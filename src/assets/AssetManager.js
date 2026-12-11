@@ -1,6 +1,6 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { prepareCharacter, prepareCars, prepareKit } from './modelPrep.js';
+import { prepareCharacter, prepareCars, prepareKit, measureFootLift } from './modelPrep.js';
 
 /**
  * AssetManager — loads optional 3D models (GLB files) listed in
@@ -86,6 +86,7 @@ export class AssetManager {
           if (chars.length && clips.length) {
             out.characters = chars;
             out.clips = { walk: find('Walk'), run: find('Run'), idle: find('Idle_Neutral') || find('Idle') };
+            for (const c of chars) c.footLift = measureFootLift(c.template, [out.clips.walk, out.clips.idle]);
           }
         } catch (err) {
           console.warn('[assets] characters could not be prepared', err);
